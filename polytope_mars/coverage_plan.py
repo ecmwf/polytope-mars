@@ -557,9 +557,24 @@ class PositionReforecastPlan(ReforecastPlan):
     domain_type = "PointSeries"
     split_levels = True
 
+    def __init__(self, info: TreeInfo, feature_type: str, request: dict):
+        super().__init__(info, feature_type, request)
+        self._series_order: dict = {}
+
+    def series_key(self, g) -> tuple:
+        return (self.ref(g), g.path.get("levelist"), self.number(g))
+
     def sort_key(self, g, axes) -> tuple:
-        level = self.info.rank("levelist", g.path.get("levelist"))
-        return (self.ref(g), level, self.number(g), step_timedelta(self.step(g)))
+        """Series in the order the tree first reaches them (legacy: no re-sort), steps ascending in a series.
+
+        The legacy encoder wrote one coverage per (point, level, number, reference) in the order its tree
+        walk first met them.  A series is the run of consecutive groups with equal metadata, so the groups
+        of one series (one per step) have to be adjacent: the first-seen rank of the series comes first,
+        the step second.  :meth:`Plan.groups` calls this in first-seen (tree) order, which is what the rank
+        counts.
+        """
+        rank = self._series_order.setdefault(self.series_key(g), len(self._series_order))
+        return (rank, step_timedelta(self.step(g)))
 
     def metadata(self, g) -> dict:
         m = self.path_meta(g)
