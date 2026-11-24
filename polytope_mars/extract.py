@@ -325,10 +325,21 @@ class BlockExtractor:
             finally:
                 enc_seconds += time.perf_counter() - t0
 
-        first = emit(self.encoder.begin, self.header)
-        timings["first_byte_ms"] = round((time.perf_counter() - t_start) * 1000, 3)
-        if first:
-            yield first
+        # The opening bytes are held back and handed on with the first data.  A consumer that opens its
+        # output on the first chunk -- the fe-worker opens a BOBS spool -- then gets nothing until a field
+        # has been fetched: the slice and the first gribjump call do not count against the output's
+        # inactivity timeout, and a request refused before any data (its tree too large, a field too
+        # large) or failing in its first call ends without an output to discard.
+        held = emit(self.encoder.begin, self.header)
+
+        def release() -> Iterator[bytes]:
+            nonlocal held
+            if held is None:
+                return
+            timings["first_byte_ms"] = round((time.perf_counter() - t_start) * 1000, 3)
+            if held:
+                yield held
+            held = None
 
         api, tree = self._slice()
         datacube = api.datacube
@@ -356,6 +367,7 @@ class BlockExtractor:
                     break
                 enc_seconds += time.perf_counter() - t0
                 if data:
+                    yield from release()
                     yield data
         last = emit(self.encoder.end)
 
@@ -401,6 +413,8 @@ class BlockExtractor:
             " ".join(f"{name}={count}" for name, count in c.get_buckets.items()),
             timings["encode_ms"],
         )
+        # a request without data: the opening bytes and the closing ones make the whole document
+        yield from release()
         if last:
             yield last
 

@@ -366,16 +366,40 @@ def test_get_encoder_registry():
         get_encoder("netcdf", None)
 
 
-def test_header_bytes_come_before_datacube_work():
+def test_header_bytes_come_with_the_first_data():
+    """No output before a field has been fetched: a consumer opens its output on the first chunk."""
     c = case("efas_bbox_fc_steps")
     fake = build_fake(c)
     pm, request = make_polytope_mars(c, fake)
     stream = pm.extract_stream(request)
     first = next(stream)
     assert first.startswith(b'{"type": "CoverageCollection", "domainType": "MultiPoint", "coverages": [')
-    assert fake.n_axes_calls == 0 and fake.n_extract_calls == 0
+    assert fake.n_extract_calls == 1
     assert first + b"".join(stream) == expected("efas_bbox_fc_steps")
     assert pm.timings["first_byte_ms"] >= 0
+
+
+def test_a_request_refused_before_any_data_produces_no_bytes():
+    """A refusal after the slice (here a field too large for the budget) comes before any output."""
+    c = case("efas_bbox_multiparam")
+    fake = build_fake(c)
+    pm, request = make_polytope_mars(c, fake, {"limits": {"memory_budget_bytes": 4000, **SIZING}})
+    stream = pm.extract_stream(request)
+    with pytest.raises(ValueError, match="One field of this request covers"):
+        next(stream)
+    assert fake.n_extract_calls == 0
+
+
+def test_a_request_without_data_is_one_document_at_the_end():
+    """Every field missing: the opening and closing bytes come together, as the whole (empty) collection."""
+    c = case("o1280_bbox_missing_last_date")
+    c["fake"]["missing"] = [{"param": "167"}]
+    fake = build_fake(c)
+    pm, request = make_polytope_mars(c, fake)
+    chunks = list(pm.extract_stream(request))
+    doc = json.loads(b"".join(chunks))
+    assert doc["coverages"] == [] and doc["parameters"] == {}
+    assert len(chunks) <= 2
 
 
 def test_extract_equals_json_dumps_of_stream():

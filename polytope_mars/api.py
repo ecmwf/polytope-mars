@@ -124,7 +124,8 @@ class PolytopeMars:
         """Extract ``request`` and yield the encoded output document in pieces.
 
         The request is parsed and validated before the first piece is produced (errors raise
-        immediately); the encoder's opening bytes are yielded before the datacube is touched.
+        immediately).  The first piece holds the encoder's opening bytes and comes with the first data, after
+        the slice and the first gribjump call, so an error before any data is raised before any output.
         The top-level ``format`` key selects the encoder (default ``covjson``, see
         :func:`polytope_mars.encoders.get_encoder`).  ``self.timings`` is reset and filled.
         """
