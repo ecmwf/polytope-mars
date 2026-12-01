@@ -17,3 +17,4 @@ request:
     type: circle
     center: [[46.9, 8.0]]
     radius: 0.1
+fixes: [10]

@@ -83,17 +83,34 @@ def test_matched_no_field_reads_the_match_count():
 # --- MultiPoint: whole-group unit --------------------------------------------------------------------------
 
 
+def rows(cov, name) -> list:
+    """The rows of a MultiPointSeries range, one per time of the coverage."""
+    rng = cov["ranges"][name]
+    n = rng["shape"][1]
+    assert rng["axisNames"] == ["t", "composite"] and rng["shape"][0] == len(cov["domain"]["axes"]["t"]["values"])
+    return [rng["values"][i * n : (i + 1) * n] for i in range(rng["shape"][0])]  # noqa: E203
+
+
+def is_null(row) -> bool:
+    return all(v is None for v in row)
+
+
 def test_whole_group_fallback_keeps_present_params():
-    # 4 groups (2 dates x 2 steps) of 2 params; 228 is missing at step 6 of 20240102.
+    # 4 groups (2 dates x 2 steps) of 2 params, two coverages (one per date, steps 0 and 6 on t);
+    # 228 (tp) is missing at step 6 of 20240102: a null row of its range, the range itself stays.
     (out, pm, fake), (_, pm_empty, fake_empty) = both_modes(case("o1280_bbox_missing_field"))
     assert out == expected("o1280_bbox_missing_field")
     doc = json.loads(out)
-    assert [sorted(c["ranges"]) for c in doc["coverages"]] == [["2t", "tp"]] * 3 + [["2t"]]
+    assert [sorted(c["ranges"]) for c in doc["coverages"]] == [["2t", "tp"]] * 2
+    assert not any(is_null(r) for cov in doc["coverages"] for r in rows(cov, "2t"))
+    first, second = (rows(cov, "tp") for cov in doc["coverages"])
+    assert not any(is_null(r) for r in first)
+    assert not is_null(second[0]) and is_null(second[1])
     # 3 groups in one call each; the 4th: one failed call, then one call per param (167 found, 228 not)
     assert fake.n_extract_calls == pm.timings["n_gribjump_calls"] == 3 + 1 + 2
     assert fake.n_data_not_found == 2
     assert pm.timings["n_fallbacks"] == 1 and pm.timings["n_missing_fields"] == 1
-    assert pm.timings["n_groups"] == pm.timings["n_coverages"] == 4
+    assert pm.timings["n_groups"] == 4 and pm.timings["n_coverages"] == 2
     # the empty-result reporting needs no fallback
     assert fake_empty.n_extract_calls == 4
     assert pm_empty.timings["n_fallbacks"] == 0 and pm_empty.timings["n_missing_fields"] == 1
@@ -103,12 +120,18 @@ def test_whole_group_with_all_params_missing_has_no_coverage():
     c = case("o1280_bbox_missing_field", missing=[{"date": "20240102", "step": "6"}])
     (out, pm, fake), _ = both_modes(c)
     doc = json.loads(out)
-    assert len(doc["coverages"]) == 3
-    assert [cov["mars:metadata"]["step"] for cov in doc["coverages"]] == [0, 6, 0]
+    # the step is on t, not in the metadata; the second date keeps its missing step 6 as a null row
+    assert len(doc["coverages"]) == 2
+    assert all("step" not in cov["mars:metadata"] for cov in doc["coverages"])
+    assert [len(cov["domain"]["axes"]["t"]["values"]) for cov in doc["coverages"]] == [2, 2]
+    for name in ("2t", "tp"):
+        first, second = (rows(cov, name) for cov in doc["coverages"])
+        assert not any(is_null(r) for r in first)
+        assert not is_null(second[0]) and is_null(second[1])
     # "Matched 0 fields": the failed call is enough, nothing is re-fetched
     assert fake.n_extract_calls == 3 + 1 and fake.n_data_not_found == 1
     assert pm.timings["n_missing_fields"] == 2 and pm.timings["n_fallbacks"] == 0
-    assert pm.timings["n_groups"] == 3
+    assert pm.timings["n_groups"] == 3 and pm.timings["n_coverages"] == 2
 
 
 def test_single_field_group_missing_costs_one_call():
@@ -133,13 +156,17 @@ def test_multi_group_unit_falls_back_per_group():
     c = ten_group_case([{"step": "24"}])
     (out, pm, fake), _ = both_modes(c, budget=10**12)
     doc = json.loads(out)
-    assert [cov["mars:metadata"]["step"] for cov in doc["coverages"]] == [6, 12, 18, 30, 36, 42, 48, 54, 60]
-    assert all(sorted(cov["ranges"]) == ["dis06", "dis24"] for cov in doc["coverages"])
+    # one coverage with the ten steps on t; step 24 (index 3) has no group and is a null row of both ranges
+    (cov,) = doc["coverages"]
+    assert "step" not in cov["mars:metadata"] and len(cov["domain"]["axes"]["t"]["values"]) == 10
+    assert sorted(cov["ranges"]) == ["dis06", "dis24"]
+    for name in cov["ranges"]:
+        assert [is_null(r) for r in rows(cov, name)] == [i == 3 for i in range(10)]
     assert out == run(c, "raise")[0]  # same bytes as one unit per group
     # the unit's failed call, then one call per group; step 24 says "Matched 0 fields" and is not split
     assert fake.n_extract_calls == 1 + 10 and fake.n_data_not_found == 2
     assert pm.timings["n_fallbacks"] == 1 and pm.timings["n_missing_fields"] == 2
-    assert pm.timings["n_groups"] == 9 and pm.timings["groups_per_unit_max"] == 10
+    assert pm.timings["n_groups"] == 9 and pm.timings["n_coverages"] == 1 and pm.timings["groups_per_unit_max"] == 10
 
 
 def test_multi_group_unit_fallback_keeps_the_params_that_exist():
@@ -147,9 +174,11 @@ def test_multi_group_unit_fallback_keeps_the_params_that_exist():
     c = ten_group_case([{"step": "24", "param": "240024"}])
     (out, pm, fake), _ = both_modes(c, budget=10**12)
     doc = json.loads(out)
-    ranges = {cov["mars:metadata"]["step"]: sorted(cov["ranges"]) for cov in doc["coverages"]}
-    assert ranges[24] == ["dis06"]
-    assert all(r == ["dis06", "dis24"] for step, r in ranges.items() if step != 24)
+    # one coverage, both ranges; dis24 is a null row at step 24 (index 3) and nowhere else, dis06 has no null row
+    (cov,) = doc["coverages"]
+    assert sorted(cov["ranges"]) == ["dis06", "dis24"]
+    assert not any(is_null(r) for r in rows(cov, "dis06"))
+    assert [is_null(r) for r in rows(cov, "dis24")] == [i == 3 for i in range(10)]
     assert out == run(c, "raise")[0]
     # unit + 9 groups + the failing group (1 call) + one call per param of that group
     assert fake.n_extract_calls == 1 + 9 + 1 + 2 and fake.n_data_not_found == 3

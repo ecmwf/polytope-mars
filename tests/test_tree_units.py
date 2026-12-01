@@ -99,23 +99,29 @@ def extract_calls(name, fields_per_call, **limits) -> list:
     return calls
 
 
-def test_an_efas_ensemble_unit_batches_the_members_of_one_step():
-    """class=ce coverages come out (reference, step, number), so a unit is members at one step.
+def test_an_efas_ensemble_unit_batches_the_steps_of_one_member():
+    """class=ce groups come out (reference, member, step), so a unit is steps of one member.
 
-    The Volga ensemble shape (50 members x 60 steps): consecutive groups are the members of one
-    step, so one call fetches several *members* of the same step, and a call can only cover two
-    steps once it has room for every member of one.
+    The Volga ensemble shape (50 members x 60 steps): consecutive groups are the steps of one member
+    (one MultiPointSeries coverage), so one call fetches several *steps* of the same member, and a call
+    can only cover two members once it has room for every step of one (a rectangle of the group axes).
     """
-    # room for two groups (2 members x 2 params per group)
+    # room for two groups (2 params per group): two steps of member 1, then the rest one group per call
+    # (member 1's last step and member 2's first step are not a rectangle)
     assert extract_calls("efas_bbox_ensemble", 4) == [
-        [(1, 6), (2, 6)],
-        [(1, 12), (2, 12)],
-        [(1, 18), (2, 18)],
+        [(1, 6), (1, 12)],
+        [(1, 18)],
+        [(2, 6), (2, 12)],
+        [(2, 18)],
     ]
-    # room for four groups: both members of two steps (a 2 x 2 rectangle of the group axes)
+    # room for four groups: all three steps of one member (a 2 x 3 rectangle needs six)
     assert extract_calls("efas_bbox_ensemble", 8) == [
-        [(1, 6), (1, 12), (2, 6), (2, 12)],
-        [(1, 18), (2, 18)],
+        [(1, 6), (1, 12), (1, 18)],
+        [(2, 6), (2, 12), (2, 18)],
+    ]
+    # room for six groups: both members of all steps
+    assert extract_calls("efas_bbox_ensemble", 12) == [
+        [(1, 6), (1, 12), (1, 18), (2, 6), (2, 12), (2, 18)],
     ]
 
 

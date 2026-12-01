@@ -44,7 +44,7 @@ class Frame(Feature):
         return ["levellist"]
 
     def coverage_type(self):
-        return "MultiPoint"
+        return "MultiPointSeries"
 
     def required_keys(self):
         return ["type", "outer_box", "inner_box"]

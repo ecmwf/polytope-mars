@@ -20,4 +20,4 @@ request:
 fake:
   missing:
     - {date: "20240102"}
-fixes: [2]
+fixes: [2, 10]
