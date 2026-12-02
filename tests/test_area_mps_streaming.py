@@ -17,6 +17,7 @@ import copy
 import importlib.util
 import json
 import os
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -379,12 +380,6 @@ import json, resource, sys
 spec = json.load(sys.stdin)
 import polytope_mars, covjsonkit.stream
 from polytope_mars.testing.golden import build_fake, make_polytope_mars
-if spec.get("fragment"):  # the covjson fragment size is not a polytope-mars setting: build the encoder here
-    import polytope_mars.api
-    fragment = spec["fragment"]
-    polytope_mars.api.get_encoder = lambda fmt, conf=None: covjsonkit.stream.CovjsonStreamEncoder(
-        {}, max_fragment_bytes=fragment
-    )
 result = {"files": [polytope_mars.__file__, covjsonkit.stream.__file__], "variants": {}}
 for label, update in spec["variants"].items():
     case = spec["case"]
@@ -692,7 +687,8 @@ def test_the_closing_is_read_with_end_iter_and_spill_files_do_not_outlive_the_st
 
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     case = sc.case()
-    pm, request = make_polytope_mars(case, build_fake(case), {"limits": limits_for(1, 0)})
+    update = {"limits": limits_for(1, 0), "encoders": {"covjson": {"spill_memory_limit": 0}}}  # always files
+    pm, request = make_polytope_mars(case, build_fake(case), update)
     stream = pm.extract_stream(request)
     for _ in stream:
         if any(tmp_path.iterdir()):  # values of a group are spilled
@@ -702,9 +698,14 @@ def test_the_closing_is_read_with_end_iter_and_spill_files_do_not_outlive_the_st
     stream.close()
     assert list(tmp_path.iterdir()) == [], "the abandoned stream left its spill files"
 
-    pm, request = make_polytope_mars(case, build_fake(case), {"limits": limits_for(1, 0)})
+    pm, request = make_polytope_mars(case, build_fake(case), update)
     b"".join(pm.extract_stream(request))
     assert list(tmp_path.iterdir()) == []
+
+    # the default (in-memory spill of coverages that fit ``spill_memory_limit``) writes no file at all
+    pm, request = make_polytope_mars(case, build_fake(case), {"limits": limits_for(1, 0)})
+    for _ in pm.extract_stream(request):
+        assert list(tmp_path.iterdir()) == []
 
 
 #: A box of a few thousand points on O1280, one param, ``n`` consecutive steps.
@@ -722,13 +723,14 @@ RSS_REQUEST = {
 #: What grows is not per-step state.  The producer holds one group at a time (the heap during extraction is
 #: flat from the 20th to the 160th step) and the encoder spills each step's values to a file.  The growth is
 #: the writer's *closing* of the coverage: its ranges are read back and serialised in fragments of
-#: ``max_fragment_bytes`` (8 MiB by default), and one fragment costs about 2.5x its size in transient copies
+#: ``max_fragment_bytes`` (8 MiB when these figures were taken; 1 MiB is the default now), and one fragment
+#: costs about 2.5x its size in transient copies
 #: (orjson output, the ``[1:-1]`` slice, the ``replace`` of separators) plus the numpy chunk it is made of
 #: (tracemalloc, 40 steps: 5.1 MiB output, 12.8 MiB transient inside ``float_list_bytes``, 2.5 MiB chunk).
 #: It is reached once one range holds more than a fragment of text (about 322k values: 68 steps of the
 #: 4.8k-point box, 17 steps of the 19k-point box) and stays constant after that.  The base never pays it, as
-#: its coverages are one step long.  ``max_fragment_bytes`` is not a polytope-mars setting for covjson, so
-#: the tests build the encoder with it (``spec["fragment"]``).
+#: its coverages are one step long.  The tests set ``encoders.covjson.max_fragment_bytes`` and
+#: ``spill_memory_limit`` (0: every step's values go to a file, as when these figures were taken) explicitly.
 RSS_DIAGNOSIS = """
 growth of peak RSS over the 1-step run, MiB (median of 3 fresh processes), steps 10 / 40 / 80 / 160
 4.8k points  base                    1.9   4.1   3.1   4.9
@@ -741,63 +743,132 @@ growth of peak RSS over the 1-step run, MiB (median of 3 fresh processes), steps
 19k points   series, fragment 256 KiB 2.1  3.4   4.8   5.9
 """
 #: With 256 KiB fragments the writer's working set is small, and the peak must not depend on the steps:
-#: at most this much over the 1-step run at 10, 40 and 160 steps (measured 0.1-1.2 MiB), and this much more at
-#: 160 steps than at 40 (a slope tolerance, measured 0.7 MiB).
+#: at most this much over the 1-step run at 10, 40 and 160 steps, and this much more at 160 steps than at 40
+#: (a slope tolerance).  The step counts are measured interleaved (one fresh process of each per round, see
+#: ``rss_rounds``) and each figure is the median over the rounds of the within-round difference, so slow drift of
+#: the machine cancels.  Measured over 8 rounds (MiB, min/median/max of the per-round differences): growth over
+#: the 1-step run -0.2/0.8/1.8 (10 steps), 0.0/0.7/1.6 (40), 1.9/2.1/2.6 (160); slope 160 vs 40 steps
+#: 0.4/1.6/2.1.  The earlier all-1-step-runs-first version, whose differences mixed drift in, was seen at a
+#: slope of 4.25 MiB once.  The tolerances (4 and 3 MiB) are unchanged.
 SMALL_FRAGMENT = 256 * 1024
+#: ``spill_memory_limit`` 0: every step's values go to a spill file, the layout these figures describe
+FILE_SPILL_SMALL_FRAGMENT = {"max_fragment_bytes": SMALL_FRAGMENT, "spill_memory_limit": 0}
+FILE_SPILL_PINNED_FRAGMENT = {"max_fragment_bytes": 8 * 1024 * 1024, "spill_memory_limit": 0}
 RSS_TOLERANCE = 4 * 1024 * 1024
 RSS_SLOPE_TOLERANCE = 3 * 1024 * 1024
 #: With the default fragment the series layout may cost this many fragments more than the base from 1 to 160 steps
 #: (measured 12 MiB = 1.5 fragments on the 4.8k box, none on the 19k box, where the base grows as much).
 FRAGMENTS_OVER_BASE = 3
-DEFAULT_FRAGMENT = 8 * 1024 * 1024
+#: The fragment the figures above were measured with, pinned by the over-the-base test with file spills.
+PINNED_FRAGMENT = 8 * 1024 * 1024
+#: The default config: 1 MiB fragments, in-memory spill of small coverages.  The 160 steps of the box hold
+#: 160 x 4.8k x 8 B = 6 MiB of values in memory (``spill_memory_limit`` applies to the whole coverage, so this
+#: is bounded whatever the steps), and that spill costs about twice its size at the peak (the array and the
+#: closing's reading of it).
+#:
+#: The statistic is the median over interleaved rounds (``rss_rounds``) of the within-round
+#: ``(series160 - series1) - (base160 - base1)``.  Peaks over 8 rounds, MiB (min/median/max): base 1 step
+#: 181.7/181.9/182.1, base 160 steps 186.1/187.4/187.7, series 1 step 181.6/182.3/182.7, default config 160
+#: steps 199.4/199.7/200.2, 8 MiB fragments with file spill 160 steps 200.2/200.5/200.8.  The extra over the
+#: base per round (min/median/max): defaults 11.4/12.2/13.9, 8 MiB fragments with file spill 12.6/13.1/14.2.
+#: Older runs, which did not interleave, had a 1-step peak occasionally 6 MiB low (176 vs 182) and put the
+#: defaults' extra at up to 18.7 MiB resampled.  The allowance of the defaults is 24 MiB (3 fragments + 21, i.e.
+#: 3.5x the values held), as large as the 8 MiB-fragment one, which the data support equally; it is unchanged.
+DEFAULT_FRAGMENT = 1 * 1024 * 1024
+DEFAULT_SPILL_ALLOWANCE = 21 * 1024 * 1024
 
 
-def rss_of(steps: int, fragment: int | None = None, base: bool = False) -> tuple:
-    """Peak RSS in bytes (``ru_maxrss``) and the run's figures of a fresh process extracting ``steps`` steps."""
+#: Interleaved rounds per measurement (one fresh process per spec and round); the statistics below are
+#: medians over the rounds.
+RSS_RUNS = 5
+
+
+def rss_of(steps: int, covjson: dict | None = None, base: bool = False) -> tuple:
+    """Peak RSS in bytes (``ru_maxrss``) and the run's figures of a fresh process extracting ``steps`` steps.
+
+    ``covjson`` is the ``encoders.covjson`` section (``None``: the defaults); the baseline ignores it.
+    """
     request = {**RSS_REQUEST, "step": "0" if steps == 1 else f"0/to/{steps - 1}"}
     # the fake serves steps 0..199, so that 160 consecutive steps exist
     case = {"grid": "octahedral_1280", "request": request, "fake": {"axes_update": {"step": list(range(200))}}}
-    spec = {
-        "case": case,
-        "variants": {"run": {"limits": {"memory_budget_bytes": None, **SIZING}}},
-        "keep": False,
-        "fragment": None if base else fragment,
-    }
+    update = {"limits": {"memory_budget_bytes": None, **SIZING}}
+    if covjson and not base:
+        update["encoders"] = {"covjson": covjson}
+    spec = {"case": case, "variants": {"run": update}, "keep": False}
     result = run_child(spec, base=base)
     scale = 1 if sys.platform == "darwin" else 1024  # ru_maxrss is bytes on macOS, KiB on Linux
     return result["rss"] * scale, result["variants"]["run"]
 
 
+def rss_rounds(specs: dict, rounds: int = RSS_RUNS) -> tuple:
+    """Peaks of ``rounds`` interleaved rounds: per round, one fresh process of each spec, in the order given.
+
+    ``specs`` maps a label to ``(steps, covjson, base)``.  Interleaving makes slow drift of the machine (the
+    1-step peak alone was seen at 176 and 182 MiB, and varies between minutes) hit every spec of a round alike,
+    so a *difference* taken within a round is free of it; the statistic is then the median of the rounds'
+    differences.  Returns ``(peaks, info)``: a list of ``{label: peak bytes}`` per round and the run figures
+    (``timings``, ``bytes``) of the last round per label.
+    """
+    peaks, info = [], {}
+    for _ in range(rounds):
+        peaks.append({})
+        for label, (steps, covjson, base) in specs.items():
+            peaks[-1][label], info[label] = rss_of(steps, covjson, base=base)
+    return peaks, info
+
+
+def median_of_rounds(peaks: list, difference) -> float:
+    """The median over rounds of ``difference(round)``, a function of one round's ``{label: peak}``."""
+    return statistics.median(difference(r) for r in peaks)
+
+
 def test_peak_rss_does_not_grow_with_the_number_of_steps():
-    """One fresh process per run, output discarded: with small fragments 10, 40 and 160 steps cost the 1-step run."""
-    peaks = {}
-    for steps in (1, 10, 40, 160):
-        peaks[steps], info = rss_of(steps, SMALL_FRAGMENT)
-        assert info["timings"]["n_coverages"] == 1 and info["timings"]["n_groups"] == steps
-        assert info["bytes"] > steps * 1000
+    """One fresh process per run, output discarded: with small fragments 10, 40 and 160 steps cost the 1-step run.
+
+    The step counts are measured interleaved (1, 10, 40, 160, 1, 10, ...), and each growth is the median over
+    the rounds of the within-round difference.
+    """
+    step_counts = (1, 10, 40, 160)
+    peaks, info = rss_rounds({n: (n, FILE_SPILL_SMALL_FRAGMENT, False) for n in step_counts})
+    for steps in step_counts:
+        assert info[steps]["timings"]["n_coverages"] == 1 and info[steps]["timings"]["n_groups"] == steps
+        assert info[steps]["bytes"] > steps * 1000
     for steps in (10, 40, 160):
-        grown = peaks[steps] - peaks[1]
+        grown = median_of_rounds(peaks, lambda r: r[steps] - r[1])
         assert grown <= RSS_TOLERANCE, f"{steps} steps: peak RSS grew {grown / 2**20:.1f} MiB over 1 step"
-    slope = peaks[160] - peaks[40]
+    slope = median_of_rounds(peaks, lambda r: r[160] - r[40])
     assert slope <= RSS_SLOPE_TOLERANCE, f"160 steps peak {slope / 2**20:.1f} MiB above 40 steps"
 
 
 @needs_baseline
-def test_the_writer_overhead_over_the_base_is_bounded_by_the_fragment_size():
-    """With the default 8 MiB fragments the series pays a constant working set over the base, not a per-step one.
+@pytest.mark.parametrize(
+    "covjson, fragment, allowance",
+    [
+        # the figures of ``RSS_DIAGNOSIS``: 8 MiB fragments, values spilled to files
+        (FILE_SPILL_PINNED_FRAGMENT, PINNED_FRAGMENT, FRAGMENTS_OVER_BASE * PINNED_FRAGMENT),
+        # the defaults of ``encoders.covjson``: 1 MiB fragments, small coverages spilled in memory
+        (None, DEFAULT_FRAGMENT, FRAGMENTS_OVER_BASE * DEFAULT_FRAGMENT + DEFAULT_SPILL_ALLOWANCE),
+    ],
+    ids=["file_spill_8MiB", "defaults"],
+)
+def test_the_writer_overhead_over_the_base_is_bounded_by_the_fragment_size(covjson, fragment, allowance):
+    """The series pays a constant working set over the base, not a per-step one.
 
-    From 1 to 160 steps it grows at most ``FRAGMENTS_OVER_BASE`` fragments more than the base does.
+    From 1 to 160 steps it grows at most ``FRAGMENTS_OVER_BASE`` fragments (plus, for the in-memory spill, an
+    allowance for the values of the coverage) more than the base does; peaks are medians of fresh processes.
     """
-    growth = {}
-    for name, base in (("base", True), ("series", False)):
-        one, _ = rss_of(1, base=base)
-        many, info = rss_of(160, DEFAULT_FRAGMENT, base=base)
-        assert info["timings"]["n_groups"] == 160
-        growth[name] = many - one
-    extra = growth["series"] - growth["base"]
-    assert (
-        extra <= FRAGMENTS_OVER_BASE * DEFAULT_FRAGMENT
-    ), f"series grew {growth['series'] / 2**20:.1f} MiB, base {growth['base'] / 2**20:.1f} MiB"
+    specs = {"base1": (1, None, True), "base160": (160, None, True), "series1": (1, None, False)}
+    specs["series160"] = (160, covjson, False)
+    peaks, info = rss_rounds(specs)
+    assert info["series160"]["timings"]["n_groups"] == 160 and info["base160"]["timings"]["n_groups"] == 160
+
+    def grown(r, name):
+        return r[name + "160"] - r[name + "1"]
+
+    extra = median_of_rounds(peaks, lambda r: grown(r, "series") - grown(r, "base"))
+    series = median_of_rounds(peaks, lambda r: grown(r, "series"))
+    base = median_of_rounds(peaks, lambda r: grown(r, "base"))
+    assert extra <= allowance, f"series grew {series / 2**20:.1f} MiB, base {base / 2**20:.1f} MiB, fragment {fragment}"
 
 
 # --- the time axis is shared, not copied per group --------------------------------------------------------------

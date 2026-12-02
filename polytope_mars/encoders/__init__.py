@@ -12,6 +12,9 @@ __all__ = ["Block", "Encoder", "get_encoder", "supported_formats"]
 def _covjson(config) -> Encoder:
     from covjsonkit.stream import CovjsonStreamEncoder
 
+    # ``config`` is the ``encoders.covjson`` section: covjsonkit reads ``max_fragment_bytes`` and
+    # ``spill_memory_limit`` from it by name.  An unset (None) limit is left out, so covjsonkit's default applies.
+    config = {k: v for k, v in config.items() if v is not None}
     return CovjsonStreamEncoder(config)
 
 

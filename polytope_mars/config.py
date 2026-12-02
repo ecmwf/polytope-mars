@@ -2,7 +2,7 @@ from typing import Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -14,6 +14,35 @@ class DatacubeConfig(ConfigModel):
 class CovjsonEncoderConfig(ConfigModel):
     #: name of the parameter database (``covjsonkit/data/<param_db>``)
     param_db: str = "ecmwf"
+    #: upper bound on one fragment of the streamed document (bytes); also the ``fragment_bytes`` term of
+    #: the unit sizing (twice this value).  A smaller fragment encodes faster and bounds the encoder's memory.
+    max_fragment_bytes: int = 1 * 1024 * 1024
+    #: bytes of the whole coverage's values (``n_params x n_t x n_composite x 8``, decided once when the
+    #: coverage opens) up to which its spill is held in memory instead of in files; 0: always files.
+    #: ``None``: covjsonkit's default, not passed
+    spill_memory_limit: Optional[int] = None
+
+    @field_validator("max_fragment_bytes", "spill_memory_limit", mode="before")
+    @classmethod
+    def _whole_number_of_bytes(cls, value, info):
+        # covjsonkit takes these as integers: a float (4096.0 as well as 1.5) or a bool is a mistake, not a size
+        if isinstance(value, (bool, float)):
+            raise ValueError(f"encoders.covjson.{info.field_name} must be an integer number of bytes, got {value!r}")
+        return value
+
+    @field_validator("max_fragment_bytes")
+    @classmethod
+    def _positive_fragment(cls, value):
+        if value <= 0:
+            raise ValueError(f"encoders.covjson.max_fragment_bytes must be positive, got {value}")
+        return value
+
+    @field_validator("spill_memory_limit")
+    @classmethod
+    def _non_negative_spill_limit(cls, value):
+        if value is not None and value < 0:
+            raise ValueError(f"encoders.covjson.spill_memory_limit must not be negative, got {value}")
+        return value
 
 
 class TensogramEncoderConfig(ConfigModel):
@@ -52,6 +81,9 @@ class LimitsConfig(ConfigModel):
     fields arrive one at a time (``FDBDatacube.get_iter``).  Two
     hard caps apply on top, independent of the budget: ``max_fields_per_call`` and
     ``max_values_per_unit``.  Without a budget a unit is one field group.
+
+    The fragment term is read off the encoder actually built for the request, i.e. it is
+    ``encoders.<format>.max_fragment_bytes`` (``encoders.covjson`` by default: 1 MiB, so 2 MiB).
 
     A **field** is never split: a group whose fields do not fit one call together is fetched one
     (param, level) per call, and a request one field of which does not fit at all is refused

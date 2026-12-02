@@ -80,8 +80,10 @@ GRIBJUMP_BYTES_PER_VALUE = 8
 #: team reports that the union of a call's requests costs more than linearly on their side.
 MAX_FIELDS_PER_CALL = 1024
 
-#: Bytes the encoder's fragments cost while a block is being written: twice covjsonkit's
-#: ``max_fragment_bytes`` (8 MiB), i.e. one fragment being built and one still referenced.
+#: Bytes the encoder's fragments cost while a block is being written: twice its ``max_fragment_bytes``
+#: (one fragment being built and one still referenced).  Only the fallback for an encoder that reports no
+#: limit: the covjson encoder's own (``encoders.covjson.max_fragment_bytes``, 1 MiB by default) is read
+#: off the encoder, and this value (that of 8 MiB fragments) stays the conservative figure.
 DEFAULT_FRAGMENT_BYTES = 2 * 8 * 1024 * 1024
 
 #: Stands in for "no limit" where a number is needed; larger than any request that can be sliced.
