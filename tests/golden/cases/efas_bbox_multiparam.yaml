@@ -16,3 +16,4 @@ request:
   feature:
     type: boundingbox
     points: [[47.0, 8.0], [46.95, 8.05]]
+fixes: [10]

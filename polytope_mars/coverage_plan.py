@@ -15,17 +15,24 @@ Terminology:
 * *group axes* are the axes whose values distinguish field groups (coverages for MultiPoint); the remaining
   axes inside a group are ``param`` and, unless the plan splits levels into groups, ``levelist``;
 * a *plan* (one per legacy encoder method) orders the groups and computes their ``t`` and metadata.
+
+Area features (MultiPointSeries, experimental) keep one group per (run, step, member), but the plans
+(:class:`SeriesMixin`) order them run, member, step and give each group the identity of the coverage it
+belongs to (``coverage_key``), that coverage's complete list of valid times (``t``) and its own position in
+it (``step_index``); see :mod:`polytope_mars.blocks`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import timedelta
 from itertools import product
 from typing import Any
 
 import pandas as pd
 from polytope_feature.datacube.tensor_index_tree import MergedTensorIndexNode
 
+from .blocks import AREA_DOMAIN_TYPES
 from .legacy_format import (
     normalize_step_value,
     reforecast_stringify,
@@ -168,6 +175,9 @@ class GroupPlan:
     #: filled by the plan
     t: tuple = ()
     mars_metadata: dict = field(default_factory=dict)
+    #: MultiPointSeries plans only: coverage identity and position of the group's valid time in ``t``
+    coverage_key: Any = None
+    step_index: int | None = None
 
 
 class Plan:
@@ -224,7 +234,11 @@ class Plan:
         for g in out:
             g.t = self.t(g)
             g.mars_metadata = self.metadata(g)
+        self.finalize(out, axes)
         return out
+
+    def finalize(self, groups: list, axes: list) -> None:
+        """Hook run on the sorted groups once ``t`` and metadata are set (series plans: coverage identity)."""
 
     def sort_key(self, g: GroupPlan, axes: list) -> tuple:
         first = [self.info.rank(a, g.path.get(a)) for a in self.order_axes]
@@ -348,6 +362,136 @@ class MonthPlan(Plan):
         m["number"] = self.number(g)
         m["Forecast date"] = self.t(g)[0]
         return m
+
+
+# --- area features as MultiPointSeries: one group per (run, step, member), one coverage per (run, member) ---
+
+
+class SeriesMixin:
+    """Coverage identity of a MultiPointSeries plan (mixed in front of a MultiPoint plan).
+
+    The groups are those of the MultiPoint plan; what changes is how they are ordered and labelled:
+
+    * the *run* of a group is its reference datetime (``(hdate or date) + time``, from the group's path --
+      the plan, never the serialised metadata, which ``ReforecastPlan`` strips of ``hdate`` and ``time`` and
+      which efcl coverages have no ``Forecast date`` in) and the *member* its ``number``;
+    * ``series_axes`` are the group axes that run along the coverage's ``t`` (``step``); every other group
+      axis is part of the identity, so groups that differ in one of them never share a coverage;
+    * the order is (run, member, other axes, position along ``t``), so the groups of a coverage are
+      consecutive and their valid times ascend;
+    * a group's ``t`` is the list of the valid times of all groups the plan has for its coverage, so a step
+      that later turns out to have no data keeps its place; ``step_index`` is the group's place in it;
+    * ``mars_metadata`` has no ``step`` (it varies along ``t``).
+    """
+
+    domain_type = "MultiPointSeries"
+    #: group axes that run along t within a coverage
+    series_axes: tuple = ("step",)
+    #: group axes the run and the member are made of
+    identity_axes: tuple = ("date", "time", "number")
+
+    def reference(self, g) -> pd.Timestamp:
+        """The run's reference datetime."""
+        raise NotImplementedError
+
+    def member(self, g):
+        return self.number(g)
+
+    def member_order(self, g):
+        return self.info.rank("number", g.path.get("number"))
+
+    def position(self, g) -> timedelta:
+        """Offset of the group's valid time from the reference datetime."""
+        return step_timedelta(normalize_step_value(self.step(g)))
+
+    def valid_time(self, g) -> str:
+        return (self.reference(g) + self.position(g)).isoformat() + "Z"
+
+    def other_axes(self, g, axes) -> list:
+        """``(axis, value)`` of the group axes that neither run along t nor make up the run and member."""
+        skip = self.series_axes + self.identity_axes
+        return [(a, v) for a, v in zip(axes, g.key) if a not in skip]
+
+    def sort_key(self, g, axes) -> tuple:
+        others = tuple(self.info.rank(a, v) for a, v in self.other_axes(g, axes))
+        return (self.reference(g), self.member_order(g)) + others + (self.position(g),)
+
+    def coverage_key(self, g, axes) -> tuple:
+        return (self.reference(g).isoformat(), self.member(g)) + tuple(str(v) for _, v in self.other_axes(g, axes))
+
+    def t(self, g) -> tuple:
+        return (self.valid_time(g),)
+
+    def metadata(self, g) -> dict:
+        m = super().metadata(g)
+        m.pop("step", None)
+        return m
+
+    def finalize(self, groups: list, axes: list) -> None:
+        times: dict = {}  # coverage key -> valid times, in plan (ascending) order
+        for g in groups:
+            g.coverage_key = key = self.coverage_key(g, axes)
+            valid = self.valid_time(g)
+            seen = times.setdefault(key, [])
+            if valid not in seen:
+                seen.append(valid)
+            g.step_index = seen.index(valid)
+        # one immutable tuple per coverage, shared by reference with all of its groups: a tuple per group
+        # would make the time axes of a coverage grow with the square of its steps
+        shared = {key: tuple(valid) for key, valid in times.items()}
+        for g in groups:
+            g.t = shared[g.coverage_key]
+
+
+class SeriesPlan(SeriesMixin, Plan):
+    """``from_polytope`` areas: a coverage per (date + time, number), t over the steps."""
+
+    def reference(self, g) -> pd.Timestamp:
+        return pd.Timestamp(g.path.get("date")) + time_offset(g.path.get("time"))
+
+
+class SeriesReforecastPlan(SeriesMixin, ReforecastPlan):
+    """``from_polytope_reforecast`` areas (class=ce): a coverage per (hdate|date + time, number), t over the steps."""
+
+    identity_axes = ("hdate", "date", "time", "number")
+
+    def reference(self, g) -> pd.Timestamp:
+        return self.ref(g)
+
+    def member_order(self, g):
+        return self.number(g)
+
+
+class SeriesStepPlan(SeriesMixin, StepPlan):
+    """``from_polytope_step`` areas (climate-dt / ng polygon): a coverage per (date, number), t over the times."""
+
+    series_axes = ("time",)
+    identity_axes = ("date", "number")
+
+    def reference(self, g) -> pd.Timestamp:
+        return pd.Timestamp(g.path.get("date"))
+
+    def position(self, g) -> timedelta:
+        return time_offset(g.path.get("time"))
+
+
+class SeriesMonthPlan(SeriesMixin, MonthPlan):
+    """``from_polytope_month`` areas (climate-dt clmn): a coverage per (month, number) with a single time.
+
+    The coverages stay in the order of the MultiPoint plan (number, year, month).
+    """
+
+    series_axes = ()
+    identity_axes = ("number", "year", "month")
+
+    def reference(self, g) -> pd.Timestamp:
+        return pd.Timestamp(f"{self.year_month(g)}-01")
+
+    def position(self, g) -> timedelta:
+        return timedelta(0)
+
+    def sort_key(self, g, axes) -> tuple:
+        return MonthPlan.sort_key(self, g, axes)
 
 
 # --- point features: one group per time instant; the encoder assembles the series ---------------------
@@ -634,9 +778,19 @@ _PLANS = {
 }
 
 
+_SERIES_PLANS = {
+    "date": SeriesPlan,
+    "hdate": SeriesReforecastPlan,
+    "step": SeriesStepPlan,
+    "month": SeriesMonthPlan,
+}
+
+
 def plan_class(feature_type: str, domain_type: str, role: str):
-    key = ("MultiPoint" if domain_type == "MultiPoint" else feature_type, role)
+    key = ("MultiPoint" if domain_type in AREA_DOMAIN_TYPES else feature_type, role)
     try:
+        if domain_type == "MultiPointSeries":
+            return _SERIES_PLANS[role]
         return _PLANS[key]
     except KeyError:
         raise NotImplementedError(f"No coverage layout for feature {feature_type!r} with time axis {role!r}") from None

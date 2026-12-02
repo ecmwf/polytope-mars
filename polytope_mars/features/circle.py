@@ -44,7 +44,7 @@ class Circle(Feature):
         return []
 
     def coverage_type(self):
-        return "MultiPoint"
+        return "MultiPointSeries"
 
     def name(self):
         return "Circle"

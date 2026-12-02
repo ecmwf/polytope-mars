@@ -22,4 +22,4 @@ request:
 legacy_error:  # oracle (legacy) raised; fixed by this branch
   type: TypeError
   match: "Can't instantiate abstract class Frame"
-fixes: [5]
+fixes: [5, 10]

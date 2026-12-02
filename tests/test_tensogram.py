@@ -20,6 +20,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from polytope_mars.encoders import get_encoder
@@ -72,14 +73,74 @@ def case_of(name: str) -> dict:
 
 
 def covjson_of(name: str) -> dict:
-    """The corpus' CovJSON document for ``name`` (the bytes the covjson encoder ships)."""
+    """The corpus' CovJSON document for ``name``, in the layout the tensogram encoder writes.
+
+    Area features are MultiPointSeries in CovJSON (one coverage per run and member, the steps on ``t``) but
+    tensogram keeps one coverage per (run, step, member) with the step in its metadata: a series document is
+    expanded back into that per-step MultiPoint layout (:func:`per_step_multipoint`).
+    """
     case = case_of(name)
     folder = "expected_fixed" if case.get("fixes") else "expected"
     raw = (GOLDEN / folder / f"{name}.covjson").read_bytes()
     try:
-        return json.loads(raw)
+        doc = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise AssertionError(f"{folder}/{name}.covjson is not valid JSON: {exc}") from exc
+    if doc["domainType"] == "MultiPointSeries":
+        doc = per_step_multipoint(doc, case["request"])
+    return doc
+
+
+def per_step_multipoint(doc: dict, request: dict) -> dict:
+    """The MultiPoint collection of one coverage per (run, step, member) a MultiPointSeries stands for.
+
+    A step is ``t`` less the run's ``Forecast date``; the old ``t`` is the run for the date role and the valid
+    time for class=ce.  A step whose row is null for a parameter has no range of it, and one without any has
+    no coverage (a field gribjump does not have is left out).  Order: (run, member, step) as written by the
+    series, (run, step, member) for class=ce, as the plan orders them for tensogram.
+    """
+    hdate_role = request.get("class") == "ce"
+    coverages = []
+    for cov in doc["coverages"]:
+        mars = cov["mars:metadata"]
+        run = pd.Timestamp(mars["Forecast date"][:-1])
+        axes = cov["domain"]["axes"]
+        n = len(axes["composite"]["values"])
+        for i, valid in enumerate(axes["t"]["values"]):
+            ranges = {}
+            for name, rng in cov["ranges"].items():
+                row = rng["values"][i * n : (i + 1) * n]  # noqa: E203
+                if not all(v is None for v in row):
+                    ranges[name] = {
+                        "type": "NdArray",
+                        "dataType": "float",
+                        "shape": [n],
+                        "axisNames": [name],
+                        "values": row,
+                    }
+            if not ranges:
+                continue
+            step = (pd.Timestamp(valid[:-1]) - run) // pd.Timedelta(hours=1)
+            coverages.append(
+                {
+                    "mars:metadata": {**mars, "step": step},
+                    "type": "Coverage",
+                    "domain": {
+                        "type": "Domain",
+                        "axes": {
+                            "t": {"values": [valid if hdate_role else mars["Forecast date"]]},
+                            "composite": axes["composite"],
+                        },
+                    },
+                    "ranges": ranges,
+                    "_order": (run, step, mars["number"]) if hdate_role else None,
+                }
+            )
+    if hdate_role:
+        coverages.sort(key=lambda c: c["_order"])
+    for cov in coverages:
+        del cov["_order"]
+    return {**doc, "domainType": "MultiPoint", "coverages": coverages}
 
 
 def tensogram_bytes(name: str, config_update: dict | None = None) -> bytes:
@@ -404,3 +465,30 @@ def test_the_data_does_not_depend_on_how_many_groups_one_call_fetches(name):
     expected = covjson_records(covjson_of(name))
     for update in (one, everything):
         assert_same_records(expected, tensogram_records(decode(name, update)))
+
+
+# -- area features are not MultiPointSeries in tensogram ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["efas_bbox_fc_steps", "efas_bbox_ensemble", "efas_polygon_fc"])
+def test_every_area_field_identifies_its_own_time_and_step(name):
+    """Tensogram writes one coverage per (run, step, member): its own ``time_values`` and ``step``.
+
+    (CovJSON's MultiPointSeries puts all steps of a run on one ``t``; a tensogram coverage is one field group
+    and ignores ``step_index``, so a series ``t`` shared by three fields would not say which is which.)
+    """
+    msgs = decode(name)
+    assert msgs[0][0].extra["domain_type"] == "MultiPoint"
+    coverages = tensogram_coverages(msgs)
+    doc = covjson_of(name)
+    assert len(coverages) == len(doc["coverages"]) > 1
+    seen = set()
+    for coverage in coverages:
+        extra = coverage["extra"]
+        assert extra["domain_type"] == "MultiPoint"
+        assert len(extra["time_values"]) == 1
+        assert "step" in extra["mars"]
+        identity = (extra["mars"].get("number"), extra["mars"]["step"], tuple(extra["time_values"]))
+        assert identity not in seen, "two fields of the stream carry the same time, step and member"
+        seen.add(identity)
+    assert len(seen) == len(coverages)

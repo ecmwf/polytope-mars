@@ -16,3 +16,4 @@ request:
   feature:
     type: polygon
     shape: [[46.8, 7.9], [46.8, 8.2], [47.0, 8.0], [46.8, 7.9]]
+fixes: [10]

@@ -3,6 +3,9 @@
 Runs the golden cases against the fake gribjump with different ``limits``; the bytes must not depend on
 how the request was cut into extraction units -- one group per call, several groups per call, or one
 call per (param, level) when a whole group does not fit one call.
+
+Area features are MultiPointSeries (experimental): an extraction group is still one (run, step, member), but
+the consecutive groups of one (run, member) are one coverage, so ``n_groups`` and ``n_coverages`` differ.
 """
 
 import copy
@@ -11,6 +14,7 @@ from itertools import product
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from polytope_mars.api import PolytopeMars
@@ -69,7 +73,7 @@ def fields_per_group(name) -> int:
     return len(doc["parameters"]) * len({v[2] for v in values})
 
 
-#: MultiPoint cases run through every unit layout below.  The Lambert-conformal ``ode_bbox_subhourly`` is
+#: Area cases run through every unit layout below.  The Lambert-conformal ``ode_bbox_subhourly`` is
 #: not among them: slicing its quadtree costs 7 s per run, its unit planning is the same shape as
 #: ``cdt_polygon_sfc``'s (three groups on one axis), and its subhourly step formatting is a
 #: ``legacy_format`` concern that two golden cases pin byte for byte.
@@ -86,12 +90,12 @@ MULTIPOINT = [
 ]
 
 
-#: Group structure of the MultiPoint cases: (number of groups, extents of the group axes in plan order).
+#: Group structure of the area cases: (number of groups, extents of the group axes in plan order).
 #: ``cdt_*`` requests have their date and time merged into one group axis, so their groups vary on one axis.
 GROUP_GRID = {
     "efas_bbox_multiparam": (4, (2, 2)),  # 2 dates x 2 steps
-    # class=ce coverages come out (reference, step, number): all members of a step, then the next step
-    "efas_bbox_ensemble": (6, (3, 2)),  # 3 steps x 2 numbers, step-major
+    # class=ce groups come out (reference, number, step): all steps of a member, then the next member
+    "efas_bbox_ensemble": (6, (2, 3)),  # 2 numbers x 3 steps, member-major
     "o1280_bbox_ensemble": (6, (3, 2)),  # 3 numbers x 2 steps
     "cdt_bbox_levelist": (1, ()),  # a single group (2 params x 2 levels)
     "cdt_bbox_sfc": (4, (2, 2)),  # 2 dates x 2 times, separate compressed axes (one spatial sub-tree)
@@ -100,6 +104,11 @@ GROUP_GRID = {
     "clmn_bbox": (3, (3,)),  # 3 months
     "efcl_bbox_hdate": (4, (2, 2)),  # 2 hdates x 2 steps
 }
+
+
+def n_coverages(name) -> int:
+    """Coverages of ``name``: one per (run, member), from the expected output."""
+    return len(parsed(expected(name))["coverages"])
 
 
 def group_values(name) -> int:
@@ -147,8 +156,9 @@ def test_one_unit_per_group_without_budget(name):
     out, pm, fake = run(name)
     assert out == expected(name)
     t = pm.timings
-    assert fake.n_extract_calls == t["n_units"] == t["n_groups"] == t["n_coverages"] == t["n_gribjump_calls"]
-    # every MultiPoint case selects one spatial footprint: date and time are separate compressed
+    assert fake.n_extract_calls == t["n_units"] == t["n_groups"] == t["n_gribjump_calls"] == GROUP_GRID[name][0]
+    assert t["n_coverages"] == n_coverages(name)
+    # every area case selects one spatial footprint: date and time are separate compressed
     # axes on climate-dt too, so no request branches per datetime
     assert t["n_spatial_subtrees"] == 1
     assert t["groups_per_unit_max"] == 1
@@ -160,7 +170,8 @@ def test_large_budget_is_one_unit_for_all_groups(name):
     assert out == expected(name)
     t = pm.timings
     assert fake.n_extract_calls == t["n_units"] == t["n_gribjump_calls"] == 1
-    assert t["groups_per_unit_max"] == t["n_groups"] == t["n_coverages"] == GROUP_GRID[name][0]
+    assert t["groups_per_unit_max"] == t["n_groups"] == GROUP_GRID[name][0]
+    assert t["n_coverages"] == n_coverages(name)
 
 
 @pytest.mark.parametrize("name", MULTIPOINT)
@@ -176,6 +187,7 @@ def test_unit_invariance_over_consecutive_groups(name, max_groups):
     assert fake.n_extract_calls == t["n_units"] == t["n_gribjump_calls"] == len(units)
     assert t["groups_per_unit_max"] == max(units)
     assert t["n_groups"] == n_groups
+    assert t["n_coverages"] == n_coverages(name)
 
 
 def test_unit_runs_stop_at_a_non_rectangular_group_set():
@@ -201,15 +213,22 @@ def test_multi_group_unit_assigns_every_field_to_its_own_group():
     for cov in doc["coverages"]:
         meta = cov["mars:metadata"]
         date = str(meta["Forecast date"])[:10].replace("-", "")
+        reference = pd.Timestamp(meta["Forecast date"][:-1])
+        times = cov["domain"]["axes"]["t"]["values"]
         for name, rng in cov["ranges"].items():
-            ids = {decode_value(v)[0] for v in rng["values"]}
-            assert len(ids) == 1, f"{name} of {meta} mixes {len(ids)} fields"
-            path = fake.fields[ids.pop()]
-            assert str(path["param"]) == shortnames[name]
-            assert str(path["step"]) == str(meta["step"])
-            assert str(path["date"]) == date
-            seen.add((path["date"], path["step"], path["param"]))
-    assert len(seen) == 8  # 2 dates x 2 steps x 2 params, each used by exactly one range
+            n = rng["shape"][1]
+            assert rng["shape"][0] == len(times)
+            # a range is one row per step; each row is one field (the step is the valid time less the run)
+            for row, valid in enumerate(times):
+                ids = {decode_value(v)[0] for v in rng["values"][row * n : (row + 1) * n]}  # noqa: E203
+                assert len(ids) == 1, f"{name} of {meta} at {valid} mixes {len(ids)} fields"
+                path = fake.fields[ids.pop()]
+                step = (pd.Timestamp(valid[:-1]) - reference) // pd.Timedelta(hours=1)
+                assert str(path["param"]) == shortnames[name]
+                assert str(path["step"]) == str(step)
+                assert str(path["date"]) == date
+                seen.add((path["date"], path["step"], path["param"]))
+    assert len(seen) == 8  # 2 dates x 2 steps x 2 params, each used by exactly one row
 
 
 @pytest.mark.parametrize("name", MULTIPOINT)
@@ -220,7 +239,7 @@ def test_one_call_per_field_gives_the_same_bytes(name):
     pay for gribjump's buffer and the encoder's fragments, which dwarf a 9-point golden case.
     """
     ref = expected(name)
-    n_groups = len(parsed(ref)["coverages"])
+    n_groups = GROUP_GRID[name][0]
     n_fields = fields_per_group(name)
 
     out, pm, fake = run(name, budget=10**12, max_fields_per_call=1)
@@ -233,12 +252,12 @@ def test_one_call_per_field_gives_the_same_bytes(name):
 
 
 @pytest.mark.parametrize("name", ["efas_bbox_multiparam", "cdt_bbox_levelist"])
-def test_one_call_per_field_writes_each_field_before_the_next_call(name):
-    """On the one-field-per-call path a field is written before the next field is fetched.
+def test_one_call_per_field_writes_a_coverage_s_ranges_when_its_last_group_is_complete(name):
+    """On the one-field-per-call path a MultiPointSeries coverage's ranges are written as it closes.
 
-    So the worker holds one field however many params and levels a group has.  A param's range spans
-    its levels and opens with its first level: with ``L`` levels the n-th range of the output appears
-    after exactly ``(n - 1) x L + 1`` gribjump calls.
+    The values of a field are spilled by the encoder when they arrive and the ranges (one row per step)
+    are written once the coverage's last planned step is complete: the n-th coverage's ranges appear after
+    exactly ``n x (steps per coverage) x (fields per group)`` gribjump calls, and not before.
     """
     c = case(name)
     fake = build_fake(c)
@@ -251,8 +270,11 @@ def test_one_call_per_field_writes_each_field_before_the_next_call(name):
         out += chunk
     assert out == expected(name)
     assert fields_per_group(name) > 1
-    n_levels = len({v[2] for v in parsed(out)["coverages"][0]["domain"]["axes"]["composite"]["values"]})
-    assert calls_at_range == [n * n_levels + 1 for n in range(len(calls_at_range))]
+    doc = parsed(out)
+    n_params = len(doc["coverages"][0]["ranges"])
+    steps = len(doc["coverages"][0]["domain"]["axes"]["t"]["values"])
+    per_coverage = steps * fields_per_group(name)
+    assert calls_at_range == [per_coverage * (i + 1) for i in range(len(doc["coverages"])) for _ in range(n_params)]
 
 
 @pytest.mark.parametrize("name", ["efas_bbox_multiparam", "cdt_bbox_levelist"])
@@ -313,7 +335,8 @@ def test_all_absent_group_emits_no_coverage():
 def test_bitmap_nan_points_are_null():
     doc = parsed(run("o1280_bbox_nan_points", budget=10**12, max_fields_per_call=1)[0])
     values = doc["coverages"][0]["ranges"]["2t"]["values"]
-    assert values.count(None) == 4 and all(v is None or np.isfinite(v) for v in values)
+    assert len(values) == 2 * 8  # 2 steps x 8 points
+    assert values.count(None) == 2 * 4 and all(v is None or np.isfinite(v) for v in values)
 
 
 # --- polygons sliced into one longitude leaf per latitude line -----------------------------------------------
@@ -373,7 +396,7 @@ def test_header_bytes_come_with_the_first_data():
     pm, request = make_polytope_mars(c, fake)
     stream = pm.extract_stream(request)
     first = next(stream)
-    assert first.startswith(b'{"type": "CoverageCollection", "domainType": "MultiPoint", "coverages": [')
+    assert first.startswith(b'{"type": "CoverageCollection", "domainType": "MultiPointSeries", "coverages": [')
     assert fake.n_extract_calls == 1
     assert first + b"".join(stream) == expected("efas_bbox_fc_steps")
     assert pm.timings["first_byte_ms"] >= 0

@@ -88,11 +88,13 @@ def test_datacube_factory_and_timings():
     fake = make_fake_gribjump("octahedral_1280")
     pm = PolytopeMars(fake_gribjump_config_dict("octahedral_1280", REQUEST), datacube_factory=lambda: fake)
     result = pm.extract(copy.deepcopy(REQUEST))
-    assert len(result["coverages"]) == 2
-    # one extraction unit (one gribjump call) per field group (= coverage) when there is no memory budget
+    # area features are MultiPointSeries: the two steps are one coverage with two times on t
+    assert len(result["coverages"]) == 1
+    assert len(result["coverages"][0]["domain"]["axes"]["t"]["values"]) == 2
+    # one extraction unit (one gribjump call) per field group (= step of a coverage) when there is no memory budget
     assert fake.n_extract_calls == 2
     t = pm.timings
-    assert t["n_coverages"] == t["n_groups"] == 2
+    assert t["n_coverages"] == 1 and t["n_groups"] == 2
     assert t["n_units"] == t["n_gribjump_calls"] == 2
     # the two steps are compressed inside one branch, so both coverages share one spatial node
     assert t["n_spatial_subtrees"] == 1

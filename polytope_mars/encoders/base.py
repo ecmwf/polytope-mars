@@ -30,8 +30,8 @@ class Encoder(Protocol):
     def encode_iter(self, block: Block) -> Iterator[bytes]:
         """The block's bytes in fragments whose size does not grow with the block.
 
-        covjsonkit bounds a fragment by ``max_fragment_bytes`` (8 MiB by default), which is what keeps the
-        encoder's memory independent of the request size.  The iterator must be consumed completely and in
+        covjsonkit bounds a fragment by ``max_fragment_bytes`` (``encoders.covjson.max_fragment_bytes``,
+        1 MiB by default), which is what keeps the encoder's memory independent of the request size.  The iterator must be consumed completely and in
         order before the next block is encoded: the encoder's state advances with it.
         """
         ...

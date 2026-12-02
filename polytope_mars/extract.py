@@ -7,7 +7,7 @@ Per request (:meth:`BlockExtractor.stream`):
 2. the datacube is created, the request sliced once and ``FDBDatacube.prepare`` puts the tree into its
    final point order;
 3. :mod:`polytope_mars.coverage_plan` enumerates the field groups in legacy coverage order;
-4. MultiPoint groups are extracted one *unit* at a time: the largest run of consecutive
+4. area groups (MultiPoint / MultiPointSeries) are extracted one *unit* at a time: the largest run of consecutive
    groups that fits ``limits.memory_budget_bytes`` in one ``datacube.get`` with param/levelist and the
    group axes compressed (:mod:`polytope_mars.tree_units`), one group per call when there is no budget,
    and one (param, level) at a time when a whole group does not fit.  A *field* is never split: one that
@@ -37,6 +37,12 @@ found missing (``n_missing_fields``).  Any other exception propagates unchanged.
 Group ``mars_metadata`` is the legacy coverage metadata (keys and order) computed by the plan; for point
 features it is the metadata of the coverage the group's instant belongs to, and consecutive groups with
 equal ``mars_metadata`` and ``levels`` form one coverage series.
+
+Area features are MultiPointSeries (experimental): the extraction groups are still one per (run, step,
+member), so the memory per unit is what it was; ``FieldGroup.coverage_key`` / ``t`` / ``step_index`` (see
+:mod:`polytope_mars.blocks`) tell the encoder which consecutive groups form one coverage.  Its closing is
+read with ``end_iter()`` where the encoder has it: a series coverage's ranges are written when it closes,
+in fragments, and ``close()`` drops the encoder's spill files when the request fails or is abandoned.
 """
 
 from __future__ import annotations
@@ -53,6 +59,7 @@ import numpy as np
 
 from . import spatial_node
 from .blocks import (
+    AREA_DOMAIN_TYPES,
     CoordsBlock,
     FieldGroup,
     GroupEnd,
@@ -314,6 +321,15 @@ class BlockExtractor:
     # -- main loop -------------------------------------------------------------------------------------
 
     def stream(self, t_start: float) -> Iterator[bytes]:
+        """The encoder's bytes for the request; the encoder's temporary files are dropped however it ends."""
+        try:
+            yield from self._stream(t_start)
+        finally:
+            close = getattr(self.encoder, "close", None)
+            if callable(close):
+                close()
+
+    def _stream(self, t_start: float) -> Iterator[bytes]:
         timings = self.pm.timings
         enc_seconds = 0.0
 
@@ -344,7 +360,7 @@ class BlockExtractor:
         api, tree = self._slice()
         datacube = api.datacube
 
-        if self.header.domain_type == "MultiPoint" or (
+        if self.header.domain_type in AREA_DOMAIN_TYPES or (
             self.header.domain_type == "Trajectory" and self.role == "hdate"
         ):
             source = self._multipoint_source(datacube, tree)
@@ -369,7 +385,23 @@ class BlockExtractor:
                 if data:
                     yield from release()
                     yield data
-        last = emit(self.encoder.end)
+        # The closing in fragments where the encoder has them (a MultiPointSeries coverage writes its ranges
+        # here, from its spill files); the last fragment is held back so that ``timings`` is complete
+        # before it is yielded, as when the closing was one ``bytes``.
+        end_iter = getattr(self.encoder, "end_iter", None)
+        closing = end_iter() if callable(end_iter) else iter((emit(self.encoder.end),))
+        last = b""
+        while True:
+            t0 = time.perf_counter()
+            try:
+                data = next(closing)
+            except StopIteration:
+                enc_seconds += time.perf_counter() - t0
+                break
+            enc_seconds += time.perf_counter() - t0
+            if last:
+                yield last
+            last = data
 
         c = self.counters
         timings["get_ms"] = round(c.get_seconds * 1000, 3)
@@ -505,11 +537,13 @@ class BlockExtractor:
         return FieldGroup(
             index=index,
             path={a: str(v) for a, v in g.select.items()},
-            t=tuple(g.t),
+            t=g.t if isinstance(g.t, tuple) else tuple(g.t),  # a series coverage's groups share one tuple
             params=tuple(str(p) for p in params),
             levels=tuple(plan.level_out(lev) for lev in g.levels),
             n_points=n_points,
             mars_metadata=g.mars_metadata,
+            coverage_key=g.coverage_key,
+            step_index=g.step_index,
         )
 
     def _group_specs(self, info, plan, groups, sizing: UnitSizing) -> list:

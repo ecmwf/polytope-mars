@@ -15,3 +15,4 @@ request:
   feature:
     type: boundingbox
     points: [[53.55, 356.0], [53.5, 356.1]]
+fixes: [10]

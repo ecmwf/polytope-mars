@@ -200,13 +200,13 @@ class PolytopeMars:
         request = feature.parse(request, feature_config_copy)
 
         role = time_axis_role(request, feature_type)
-        header = self._build_header(request, feature_type, feature, role)
+        header = self._build_header(request, feature_type, feature, role, output_format)
         encoder = get_encoder(output_format, self.conf)
         self._check_points_per_field(request, feature)
         self._check_tree_bytes(request, feature)
         return BlockExtractor(self, request, feature_type, feature, role, header, encoder)
 
-    def _build_header(self, request, feature_type, feature, role) -> RequestHeader:
+    def _build_header(self, request, feature_type, feature, role, output_format="covjson") -> RequestHeader:
         """RequestHeader from the parsed request alone (no datacube access)."""
         param_db = self.conf.encoders.covjson.param_db
         ids = []
@@ -223,6 +223,11 @@ class PolytopeMars:
         ids.sort()
         domain_type = feature.coverage_type()
         if domain_type == "shapefile":
+            domain_type = "MultiPointSeries"
+        if domain_type == "MultiPointSeries" and output_format != "covjson":
+            # MultiPointSeries (one coverage per run and member, the steps on t) is a covjson layout that
+            # needs the writer of :mod:`covjsonkit.stream`; the other encoders (tensogram) still write one
+            # coverage per (run, step, member) with the step in its metadata, as before.
             domain_type = "MultiPoint"
         mars_metadata = {k: str(v) for k, v in request.items() if "/" not in str(v)}
         probe = plan_class(feature_type, domain_type, role)
@@ -235,7 +240,10 @@ class PolytopeMars:
             time_axis=role,
             parameters=build_parameters(ids, param_db),
             mars_metadata=mars_metadata,
-            referencing_coordinates=referencing_coordinates(domain_type, feature_type, role),
+            # a MultiPointSeries area declares the coordinates its MultiPoint predecessor did
+            referencing_coordinates=referencing_coordinates(
+                "MultiPoint" if domain_type == "MultiPointSeries" else domain_type, feature_type, role
+            ),
             extra=extra,
         )
 
