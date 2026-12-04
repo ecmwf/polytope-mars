@@ -86,6 +86,8 @@ class FieldGroup:
     n_points: int
     #: per-coverage mars:metadata exactly as legacy produced it (keys + order)
     mars_metadata: dict[str, Any]
+    #: Raw logical point-series identity, independent of display metadata and instant time.
+    series_key: tuple = ()
 
 
 @dataclass(frozen=True)

@@ -2,7 +2,7 @@ from typing import Literal, Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -19,6 +19,8 @@ class CovjsonEncoderConfig(ConfigModel):
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024
+    #: conservative retained-array/output model cap for spec point coverages (not the caller's whole-tree get)
+    max_point_buffer_bytes: int = Field(default=32 * 1024 * 1024, strict=True, gt=0)
 
     @field_validator("max_fragment_bytes", mode="before")
     @classmethod

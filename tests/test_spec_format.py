@@ -58,14 +58,12 @@ def test_utc_and_anoffset_validation():
 
 
 @pytest.mark.parametrize("missing_mode", ["raise", "empty"])
-def test_non_ce_hindcast_runs_match_oracle_except_pending_label(missing_mode):
+def test_non_ce_hindcast_runs_match_oracle_with_label(missing_mode):
     case = load_case(GOLDEN / "cases/spec_enfh_hindcast.yaml")
     assert time_axis_role(case["request"], "timeseries", SPEC) == "hdate"
     assert time_axis_role(case["request"], "timeseries", LEGACY) == "date"
     raw = run_case_stream(case, build_fake(case, missing_mode), {"encoders": {"covjson": {"layout": "spec"}}})
     target = json.loads((GOLDEN / "expected_spec/spec_enfh_hindcast.covjson").read_bytes())
-    for cov in target["coverages"]:
-        cov["mars:metadata"].pop("label")
     assert raw == json.dumps(target).encode()
     assert [c["mars:metadata"]["Forecast date"] for c in target["coverages"]] == [
         "2020-01-01T00:00:00Z",

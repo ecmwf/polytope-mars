@@ -24,6 +24,7 @@ import pytest
 
 from polytope_mars.encoders import get_encoder
 from polytope_mars.encoders.tensogram import (  # type: ignore[import-not-found]
+    POINT_SCHEMA_VERSION,
     SCHEMA,
     SCHEMA_VERSION,
     TensogramEncoder,
@@ -251,7 +252,8 @@ def test_the_header_message_describes_the_request_and_its_parameters(name):
     extra = meta.extra
     assert extra["source"] == "polytope-mars"
     assert extra["schema"] == SCHEMA
-    assert extra["schema_version"] == SCHEMA_VERSION
+    point = extra["feature_type"] in ("timeseries", "position", "verticalprofile")
+    assert extra["schema_version"] == (POINT_SCHEMA_VERSION if point else SCHEMA_VERSION)
     assert extra["missing_value"] == "nan"
     assert extra["domain_type"] == doc["domainType"]
     assert extra["feature_type"] == case_of(name)["request"]["feature"]["type"]

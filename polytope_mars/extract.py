@@ -293,6 +293,14 @@ class BlockExtractor:
     # -- main loop -------------------------------------------------------------------------------------
 
     def stream(self, t_start: float) -> Iterator[bytes]:
+        try:
+            yield from self._stream(t_start)
+        finally:
+            close = getattr(self.encoder, "close", None)
+            if close is not None:
+                close()
+
+    def _stream(self, t_start: float) -> Iterator[bytes]:
         timings = self.pm.timings
         enc_seconds = 0.0
 
@@ -369,6 +377,9 @@ class BlockExtractor:
             timings[f"units_get_{name}"] = count
         timings["get_ms_max"] = round(c.get_seconds_max * 1000, 3)
         timings["buffered_fields_max"] = c.buffered_fields_max
+        point_buffer_max = getattr(self.encoder, "point_buffer_estimated_bytes_max", None)
+        if point_buffer_max is not None:
+            timings["point_buffer_estimated_bytes_max"] = point_buffer_max
         timings["max_rss_bytes"] = max_rss_bytes()
         n_cov = getattr(self.encoder, "n_coverages", None)
         timings["n_coverages"] = n_cov if n_cov is not None else c.n_groups
@@ -507,6 +518,7 @@ class BlockExtractor:
             levels=tuple(plan.level_out(lev) for lev in g.levels),
             n_points=n_points,
             mars_metadata=g.mars_metadata,
+            series_key=plan.coverage_key(g) if hasattr(plan, "coverage_key") else (),
         )
 
     def _node_tag_ids(self, node):

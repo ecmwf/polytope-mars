@@ -245,6 +245,8 @@ class PolytopeMars:
             units = feature.shape if feature_type == "polygon" else feature.points
             labels = feature.labels if feature.labels is not None else [None] * len(units)
             inventory = tuple(enumerate(labels))
+        if policy.spec and feature_type == "timeseries" and len(inventory) > 1:
+            domain_type = "MultiPointSeries"
         return RequestHeader(
             feature_type=feature_type,
             domain_type=domain_type,
