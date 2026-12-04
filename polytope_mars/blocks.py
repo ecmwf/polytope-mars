@@ -86,6 +86,10 @@ class FieldGroup:
     n_points: int
     #: per-coverage mars:metadata exactly as legacy produced it (keys + order)
     mars_metadata: dict[str, Any]
+    #: Logical area series; instant t remains available to field-major consumers.
+    coverage_key: tuple | None = None
+    series_times: tuple[str, ...] = ()
+    time_index: int = 0
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ integers, `null` means "off" or "use the derived value" where stated.
 ```json
 {
     "encoders": {
-        "covjson": {"param_db": "ecmwf", "layout": "spec", "max_fragment_bytes": 8388608},
+        "covjson": {"param_db": "ecmwf", "layout": "spec", "max_fragment_bytes": 8388608, "spill_memory_limit": 0},
         "tensogram": {"max_fragment_bytes": 8388608, "compression": "zstd", "compression_level": null, "hash": "xxh3"}
     },
     "limits": {
@@ -35,11 +35,25 @@ default), `encoders.tensogram` configures `"format": "tensogram"` (`polytope_mar
 | --- | --- | --- | --- | --- | --- |
 | `param_db` | string | `"ecmwf"` | name | The parameter database that parameter ids, short names, long names and units are read from (covjsonkit's `data/<param_db>/`). `"ecmwf"` and `"dwd"` exist. An unknown name raises `Invalid param_db name` or `Unknown param_db`. | When serving DWD data. Note that `param_db` is also used to resolve parameter names for every format, not only CovJSON. |
 | `layout` | `"legacy"` or `"spec"` | `"spec"` | policy | Full CovJSON compatibility switch, applied once to both coverage planning and serialization. `spec` uses longitude-first tuples, x/y/(z) axes, split reference systems, scalar ranges and valid UTC times (reference + step − anoffset for classes ce/ef/gf). Non-EFAS hindcasts use hdate + time as their run reference. `legacy` preserves the previous streaming bytes, including its time/metadata and grouping rules. Never a request key. | Use `legacy` only while migrating clients. It is planned for retirement after one release; the precise retirement release remains to be confirmed. Tensogram planning and output are unaffected. |
-| `max_fragment_bytes` | integer, > 0 | `8388608` (8 MiB, covjsonkit's `DEFAULT_MAX_FRAGMENT_BYTES`) | bytes | Upper bound on the size of the **array text** (coordinates and values) of each piece the CovJSON encoder yields for a block of a *streamed* domain (`MultiPoint`, and `Trajectory` over `hdate`); a piece always holds at least one point. Also the `fragment_bytes` term of the memory sizing: the planner reserves **twice** this value out of `limits.memory_budget_bytes`. | Lower it to bound the encoder's array text more tightly (it buys the planner back room for larger extraction units); raise it for fewer, larger pieces. Rarely needed. |
+| `max_fragment_bytes` | integer, > 0 | `8388608` (8 MiB, covjsonkit's `DEFAULT_MAX_FRAGMENT_BYTES`) | bytes | Upper bound on the **array text** (coordinates and values) of each piece of a streamed domain (`MultiPoint`, area `MultiPointSeries`, and `Trajectory` over `hdate`); a piece always holds at least one point. The planner reserves **twice** this value for fragments. | Lower for smaller fragments and more extraction headroom; raise for fewer pieces. Rarely needed. |
+| `spill_memory_limit` | integer, >= 0 | `0` (disk-only) | bytes | Total RAM cap for pending area-series values across all parameters/levels. On exceeding it the entire active run/member spill migrates to an unnamed temporary file. No memory mapping or composite text cache. Booleans, negative values, non-integers and `null` are rejected. Ignored by legacy layout and Tensogram. The whole configured cap is reserved before extraction-unit sizing. | Raise only with measured memory headroom to avoid disk for small series; zero is the safest setting for large requests. |
 
-The spec migration is staged: multi-point timeseries (MultiPointSeries), point identity/labels and area
-MultiPointSeries follow the layout/time foundation. The golden corpus records these pending contracts explicitly;
-the switch is a full compatibility policy, not a cosmetic coordinate-order override.
+In spec mode all area features use one MultiPointSeries per run/member/polygon, with level-major
+composite coordinates and all planned valid times (missing steps are null rows). Coverage order is
+run, member, then polygon request order; shared cells are duplicated per polygon and holes are excluded.
+Labels are added only when supplied. Multi-point timeseries and point identity/labels remain a separate
+migration stage, recorded by strict pending golden reasons. The switch is a full compatibility policy,
+not a cosmetic coordinate-order override.
+
+Area values may need temporary disk: at most the selected **union** for one run/member, approximately
+`8 × points × levels × times × present parameters` bytes. Overlap polygons replay the same spill, not
+separate copies. Disk exhaustion propagates as an extraction error, never silently drops values.
+Temporary storage uses the system temporary directory (`TMPDIR` if set); provision free disk and monitor
+it. Files close on success, extraction/encoder errors and generator `close()`/finalization. A consumer
+that stops reading must close the generator (for example with `contextlib.closing`).
+The first output bytes wait until the first run/member is ready; remote service inactivity timeouts
+must allow that extraction interval. `spill_bytes` reports total disk writes, `spill_bytes_max` the
+largest active spill, in `PolytopeMars.timings`.
 What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py` module docstring):
 
 * the *structural* pieces are written whole whatever the value: the opening of the collection, the opening of a
@@ -67,6 +81,12 @@ Used only when the request has `"format": "tensogram"`; the `tensogram` package 
 | `compression` | string | `"zstd"` | codec name | Compression tensogram applies to every data object. Any codec tensogram accepts, or `"none"` to store the float64 values raw. | `"none"` when the consumer cannot decompress, or to trade size for CPU. |
 | `compression_level` | integer or `null` | `null` | codec level | Level for codecs that take one; `null` uses the codec's own default. | When tuning size against CPU. |
 | `hash` | string or `null` | `"xxh3"` | algorithm | Integrity hash tensogram stores per data object. `null` skips hashing. | `null` to save a little CPU if the transport already guarantees integrity. |
+
+Area Tensogram output remains field-major MultiPoint, independent of the CovJSON layout setting.
+The internal coordinate blocks carry compact per-point polygon tags, but the existing Tensogram wire
+schema does **not** serialize those identities. Overlaps therefore remain a union and labels cannot be
+reconstructed from Tensogram alone. A versioned typed identity-table/decoder contract is a separate
+follow-up; this change does not silently add float-valued identifiers or alter historical messages.
 
 ## `limits`
 
@@ -108,13 +128,22 @@ For area features, the unit sizing (`polytope_mars/sizing.py`) plans a unit of `
 
 ```
 buffer_gribjump(unit) x safety_factor
-  + bytes_per_value x (values of one field group)
-  + 2 x max_fragment_bytes of the encoder        <=  memory_budget_bytes
+  + bytes_per_value x live Python values
+  + 2 x max_fragment_bytes of the encoder
+  + area-series live storage (spec only)        <=  memory_budget_bytes
 ```
 
 with `buffer_gribjump = n_fields x (8 x n_points + n_points / 8 + bytes_per_range x n_ranges)`. These keys tune
 that arithmetic. They are measurements, not policy: change them only after re-measuring
 (`python tools/measure_memory.py calibrate`).
+
+For spec area series, live storage reserves `spill_memory_limit`, 48 bytes per horizontal point
+(retained coordinates/tag ids, polygon masks and working copies), and 256 bytes per planned field row
+of the largest active run/member (spill descriptors). There is no composite cache. Reordered series
+units conservatively price **all fields in the unit** as live Python values, rather than assuming one
+complete group: adversarial branch order can keep several incomplete groups in `GroupAssembler`.
+The request tree has its separate limit, as before. The model is not a total-process RSS cap; interpreter,
+native libraries and allocator overhead still require deployment headroom.
 
 | key | type | default | unit | what it does | when to change it |
 | --- | --- | --- | --- | --- | --- |

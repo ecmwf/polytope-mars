@@ -233,6 +233,9 @@ class PolytopeMars:
         mars_metadata = {k: str(v) for k, v in request.items() if "/" not in str(v)}
         probe = plan_class(feature_type, domain_type, role)
         extra = {}
+        if policy.spec and domain_type == "MultiPoint":
+            domain_type = "MultiPointSeries"
+            extra["series_kind"] = "area"
         if probe is TimeSeriesReforecastPlan and request.get("stream") == "efas":
             extra["pointseries_order"] = "series_major"
         coordinates = referencing_coordinates(domain_type, feature_type, role)

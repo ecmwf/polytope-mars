@@ -19,6 +19,15 @@ class CovjsonEncoderConfig(ConfigModel):
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024
+    #: total RAM for pending area-series values; zero is disk-only (safe default)
+    spill_memory_limit: int = 0
+
+    @field_validator("spill_memory_limit", mode="before")
+    @classmethod
+    def _check_spill_memory_limit(cls, value):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("encoders.covjson.spill_memory_limit must be a non-negative integer number of bytes")
+        return value
 
     @field_validator("max_fragment_bytes", mode="before")
     @classmethod

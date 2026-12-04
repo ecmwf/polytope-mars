@@ -718,5 +718,12 @@ _SPEC_PLANS = {cls: type("Spec" + cls.__name__, (SpecPlanMixin, cls), {}) for cl
 
 
 def make_plan(info: TreeInfo, feature_type: str, domain_type: str, role: str, request: dict, policy=LEGACY) -> Plan:
-    cls = plan_class(feature_type, domain_type, role)
-    return (_SPEC_PLANS[cls] if policy.spec else cls)(info, feature_type, request)
+    area_feature = feature_type in ("boundingbox", "polygon", "circle", "frame", "shapefile")
+    area = policy.spec and domain_type == "MultiPointSeries" and area_feature
+    cls = plan_class(feature_type, "MultiPoint" if area else domain_type, role)
+    cls = _SPEC_PLANS[cls] if policy.spec else cls
+    if area:
+        from .area_series import area_plan
+
+        cls = area_plan(cls)
+    return cls(info, feature_type, request)
