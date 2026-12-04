@@ -119,21 +119,7 @@ def test_spec_golden(case_path, missing_mode):
     assert actual == expected, _first_difference(actual, expected)
 
 
-@pytest.mark.parametrize(
-    "case_path",
-    [
-        pytest.param(
-            path,
-            id=path.stem,
-            marks=(
-                [pytest.mark.xfail(reason=SPEC_PENDING[path.stem], strict=True)]
-                if path.stem == "spec_polygon_hole_label"
-                else []
-            ),
-        )
-        for path in CASES
-    ],
-)
+@pytest.mark.parametrize("case_path", CASES, ids=lambda p: p.stem)
 @pytest.mark.parametrize("missing_mode", ["raise", "empty"])
 def test_spec_buffered_equals_stream(case_path, missing_mode):
     case = load_case(case_path)

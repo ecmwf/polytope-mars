@@ -2,12 +2,12 @@
   "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
   "polytope-python": "2.1.23.dev109",
   "covjsonkit": {
-    "path": "/home/james/work/code/polytope/streaming-alignment/wt/oracle-fixes/covjsonkit",
-    "commit": "83a38e59ed3c452465c955882d2c441136f251cb",
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/stream-stage3/oracle-cjk",
+    "commit": "d0b6958cd621fcbe368e4442791feb2122904e43",
     "dirty": false
   },
   "polytope-mars": {
-    "path": "/home/james/work/code/polytope/streaming-alignment/wt/oracle-fixes/oracle-pm",
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/cjk-area-mps/oracle-pm",
     "commit": "9b3482e9c14931355a9c4037cfa183602ece87b4",
     "dirty": false
   },

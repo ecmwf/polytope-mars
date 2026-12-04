@@ -1,4 +1,4 @@
-# Per-case strict xfail reasons for the final v2 contract (never intermediate targets).
+# Per-case strict xfail reasons for the final v3 contract (never intermediate targets).
 cdt_timeseries: '§3 MultiPointSeries'
 efas_timeseries_series_major: '§3 MultiPointSeries'
 o1280_timeseries_steps: '§3 MultiPointSeries'
@@ -13,8 +13,6 @@ spec_labels_request_order: '§3 MultiPointSeries; §4 labels and request order'
 spec_labels_same_cell: '§3 MultiPointSeries; §4 labels and duplicate points'
 spec_mps_levels_members: '§3 MultiPointSeries with levels and members'
 spec_mps_surface_members: '§3 MultiPointSeries with members'
-spec_polygon_hole_label: '§4 polygon partitioning, holes and labels'
-spec_polygons_overlap_labels: '§4 polygon partitioning, overlap and labels'
 spec_position_labels: '§4 labels and request order'
 spec_single_labelled_timeseries: '§4 point label'
 spec_unlabelled_same_cell: '§3 MultiPointSeries; §4 duplicate points'
