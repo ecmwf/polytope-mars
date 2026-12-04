@@ -1,11 +1,13 @@
 from polytope_feature import shapes
 
 from ..feature import Feature
+from ..utils.labels import reject_labels
 
 
 class Frame(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "frame"
+        reject_labels(feature_config, "frame")
         self.points = feature_config.pop("points", [])
         self.outer_box = feature_config.pop("outer_box", [])
         self.inner_box = feature_config.pop("inner_box", [])

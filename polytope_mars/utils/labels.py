@@ -22,6 +22,12 @@ def validate_labels(labels, n_units, feature_name, unit_name):
         raise ValueError(f"{feature_name} labels must be unique, duplicated: {duplicates!r}")
 
 
+def reject_labels(feature_config, feature_type):
+    """Raise a clear error if 'labels' is given to a feature that does not support it."""
+    if "labels" in feature_config:
+        raise ValueError(f"labels are not supported for {feature_type} features")
+
+
 def tagged_point_union(axes, points, labels=None):
     """Union of nearest-neighbour Points, each tagged (index, label).
 

@@ -2,6 +2,8 @@
 
 import copy
 import inspect
+import json
+import os
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -14,6 +16,98 @@ from polytope_feature.polytope import Polytope, Request
 import polytope_mars.api as pm_api
 from polytope_mars.api import PolytopeMars
 from polytope_mars.config import PolytopeMarsConfig
+
+# -- covjsonkit capability: does the installed encoder read (index, label) tags? --
+#
+# polytope-mars tags each requested point/polygon (index, label); covjsonkit turns the tags into one
+# labelled coverage per tag. Released covjsonkit versions ignore the tags, so every test that looks at
+# the label output is skipped there. This is a feature probe on a tiny hand-built result tree (a
+# version number would say nothing about whether a development build has the feature).
+
+
+def _tree_node(name, values, tags=()):
+    """A polytope result-tree node on axis ``name`` holding ``values`` and ``tags``."""
+    from polytope_feature.datacube.datacube_axis import IntDatacubeAxis
+    from polytope_feature.datacube.tensor_index_tree import TensorIndexTree
+
+    axis = IntDatacubeAxis()
+    axis.name = name
+    node = TensorIndexTree(axis=axis, values=tuple(values))
+    node.tags = set(tags)
+    return node
+
+
+def _under_mars_axes(step_node, extra_axes=()):
+    """Hang ``step_node`` (and its subtree) under the MARS axes the covjsonkit encoders expect; return the root."""
+    from polytope_feature.datacube.tensor_index_tree import TensorIndexTree
+
+    top = _tree_node("class", ("od",))
+    parent = top
+    for name, values in [
+        ("date", (np.datetime64("2025-01-01T00:00:00"),)),
+        ("domain", ("g",)),
+        ("expver", ("0001",)),
+        ("levtype", ("sfc",)),
+        ("param", ("167",)),
+        ("stream", ("oper",)),
+        ("type", ("fc",)),
+        *extra_axes,
+    ]:
+        child = _tree_node(name, values)
+        parent.add_child(child)
+        parent = child
+    parent.add_child(step_node)
+    root = TensorIndexTree()
+    root.add_child(top)
+    return root
+
+
+def _covjsonkit_reads_label_tags():
+    """``(supported, error)``: does the installed covjsonkit encode a leaf with two (index, label) tags as two
+    labelled coverages? ``error`` is the probe's exception (or a description of the unexpected output)."""
+    try:
+        from covjsonkit.api import Covjsonkit
+
+        lon = _tree_node("longitude", (10.7,), tags={(0, "A"), (1, "B")})
+        lon.result = [1.0]
+        lat = _tree_node("latitude", (47.6,))
+        lat.add_child(lon)
+        step = _tree_node("step", (0,))
+        step.add_child(lat)
+        covjson = Covjsonkit().encode("CoverageCollection", "timeseries").from_polytope(_under_mars_axes(step))
+        labels = [c["mars:metadata"].get("label") for c in covjson["coverages"]]
+        if labels == ["A", "B"]:
+            return True, None
+        return False, f"probe encoding gave coverage labels {labels!r}, expected ['A', 'B']"
+    except Exception as e:  # an encoder that cannot even read the probe tree does not read labels either
+        return False, f"probe encoding raised {type(e).__name__}: {e}"
+
+
+COVJSONKIT_READS_LABELS, COVJSONKIT_PROBE_ERROR = _covjsonkit_reads_label_tags()
+
+# Set POLYTOPE_MARS_REQUIRE_LABEL_OUTPUT=1 (e.g. in CI against a label-capable covjsonkit) to make the label-output
+# tests FAIL, with the probe's error in the message, instead of skipping when the probe says labels are unsupported.
+# That keeps an encoder regression from silently skipping every label-output test.
+_REQUIRE_LABEL_OUTPUT = os.environ.get("POLYTOPE_MARS_REQUIRE_LABEL_OUTPUT", "").lower() not in ("", "0", "false", "no")
+_NO_LABEL_SUPPORT_REASON = (
+    "installed covjsonkit does not read (index, label) tags (labelled/per-tag coverages); "
+    "needs a covjsonkit with label support (covjsonkit PR #121)"
+)
+
+
+@pytest.fixture
+def label_output_supported():
+    if not COVJSONKIT_READS_LABELS:
+        pytest.fail(
+            f"POLYTOPE_MARS_REQUIRE_LABEL_OUTPUT is set but {_NO_LABEL_SUPPORT_REASON}. {COVJSONKIT_PROBE_ERROR}",
+            pytrace=False,
+        )
+
+
+if _REQUIRE_LABEL_OUTPUT:
+    requires_label_output = pytest.mark.usefixtures("label_output_supported")
+else:
+    requires_label_output = pytest.mark.skipif(not COVJSONKIT_READS_LABELS, reason=_NO_LABEL_SUPPORT_REASON)
 
 
 class TestLabelsValidation:
@@ -243,6 +337,7 @@ class TestLabelsValidation:
         with pytest.raises(ValueError, match="unique"):
             self._build_request_shapes(request)
 
+    @pytest.mark.data
     def test_per_point_tags_reach_result_tree(self):
         """Every requested point's tag reaches the tree; points snapping to one grid point keep both tags."""
         gj = pytest.importorskip("pygribjump")
@@ -285,11 +380,7 @@ class TestLabelsValidation:
             self._build_request_shapes(request)
 
 
-COVJSONKIT_LABELS_XFAIL = pytest.mark.xfail(
-    reason="covjsonkit does not yet read (index, label) tags into labelled/duplicated coverages", strict=False
-)
-
-
+@pytest.mark.data
 class TestLabelsIntegration:
     """Integration tests that verify the full extract pipeline accepts labels.
 
@@ -413,7 +504,7 @@ class TestLabelsIntegration:
                 pytest.skip("GribJump/FDB not available for integration test")
             raise
 
-    @COVJSONKIT_LABELS_XFAIL
+    @requires_label_output
     def test_merged_points_duplicate_coverages(self):
         """When two points snap to the same grid cell, each label gets its own coverage."""
         request = {
@@ -455,7 +546,7 @@ class TestLabelsIntegration:
         assert "Lisbon_StationB" in labels
         assert "Dusseldorf" in labels
 
-    @COVJSONKIT_LABELS_XFAIL
+    @requires_label_output
     def test_merged_points_same_data(self):
         """Coverages for merged points have identical data values."""
         request = {
@@ -489,11 +580,11 @@ class TestLabelsIntegration:
         coverages = result["coverages"]
         assert len(coverages) == 2
 
-        # Both coverages should have the same coordinates (same grid point)
-        lat_a = coverages[0]["domain"]["axes"]["latitude"]["values"]
-        lat_b = coverages[1]["domain"]["axes"]["latitude"]["values"]
-        lon_a = coverages[0]["domain"]["axes"]["longitude"]["values"]
-        lon_b = coverages[1]["domain"]["axes"]["longitude"]["values"]
+        # Both coverages should have the same coordinates (same grid point); covjsonkit PointSeries uses y/x
+        lat_a = coverages[0]["domain"]["axes"]["y"]["values"]
+        lat_b = coverages[1]["domain"]["axes"]["y"]["values"]
+        lon_a = coverages[0]["domain"]["axes"]["x"]["values"]
+        lon_b = coverages[1]["domain"]["axes"]["x"]["values"]
         assert lat_a == lat_b
         assert lon_a == lon_b
 
@@ -509,7 +600,7 @@ class TestLabelsIntegration:
         assert id_a != id_b
         assert {id_a, id_b} == {"StationA", "StationB"}
 
-    @COVJSONKIT_LABELS_XFAIL
+    @requires_label_output
     def test_merged_points_no_labels(self):
         """Without labels, merged points are still returned once per requested point."""
         request = {
@@ -721,24 +812,29 @@ def _polytope_lacks_nearest_retag():
 _POLYTOPE_LACKS_NEAREST_RETAG = _polytope_lacks_nearest_retag()
 
 
-def _in_memory_tree(feature, compressed_axes, nearest):
-    """Slice the feature's shapes on an in-memory O80 grid; returns the polytope result tree."""
+def _in_memory_tree(feature, compressed_axes, nearest, steps=(0, 6), levels=None):
+    """Slice the feature's shapes on an in-memory O80 grid; returns the polytope result tree.
+
+    The grid has a ``step`` axis and, when ``levels`` is given, a ``levelist`` axis (vertical profiles).
+    """
     xr = pytest.importorskip("xarray")
     from polytope_feature.datacube.backends.fdb import FDBDatacube
 
     n_cells = sum(4 * i + 16 for i in range(1, OCTAHEDRAL_N + 1)) * 2
-    steps = [0, 6]
-    data = xr.DataArray(
-        np.zeros((len(steps), n_cells)),
-        dims=("step", "values"),
-        coords={
-            "step": steps,
-            "values": np.arange(n_cells),
-            "latitude": ("values", np.zeros(n_cells)),
-            "longitude": ("values", np.zeros(n_cells)),
-        },
-        name="2t",
-    )
+    steps = list(steps)
+    dims = ("step", "values")
+    shape = (len(steps), n_cells)
+    coords = {"step": steps}
+    selects = [shapes.Select("step", steps)]
+    if levels is not None:
+        dims = ("step", "levelist", "values")
+        shape = (len(steps), len(levels), n_cells)
+        coords["levelist"] = list(levels)
+        selects.append(shapes.Select("levelist", list(levels)))
+    coords["values"] = np.arange(n_cells)  # coordinate order is axis order for polytope's xarray backend
+    coords["latitude"] = ("values", np.zeros(n_cells))
+    coords["longitude"] = ("values", np.zeros(n_cells))
+    data = xr.DataArray(np.zeros(shape), dims=dims, coords=coords, name="2t")
     options = {
         "axis_config": [
             {
@@ -763,7 +859,7 @@ def _in_memory_tree(feature, compressed_axes, nearest):
         # Exact grid cells: no nearest-neighbour search needed
         for point in union._shapes:
             point.method = None
-    tree = api.retrieve(Request(shapes.Select("step", [0, 6]), union))
+    tree = api.retrieve(Request(*selects, union))
     if nearest:
         stub = SimpleNamespace(
             nearest_search=api.datacube.nearest_search, grid_transformation=SimpleNamespace(is_irregular=False)
@@ -772,48 +868,44 @@ def _in_memory_tree(feature, compressed_axes, nearest):
         for name in ("_retag_nearest_lons",):
             if hasattr(FDBDatacube, name):
                 setattr(stub, name, inspect.getattr_static(FDBDatacube, name).__get__(stub, FDBDatacube))
-        FDBDatacube.nearest_lat_lon_search(stub, tree.children[0])
+        # The search takes the node whose children are the latitude nodes
+        lat_parent = tree
+        while lat_parent.children[0].axis.name != "latitude":
+            lat_parent = lat_parent.children[0]
+        FDBDatacube.nearest_lat_lon_search(stub, lat_parent)
     return tree
 
 
-def _encode_in_memory_tree(tree):
-    """Put the polytope tree under the MARS axes the encoder expects, fill synthetic values, encode."""
+def _same_cell(lat, lon, cells):
+    return any(np.isclose(lat, c_lat, rtol=1e-9) and np.isclose(lon, c_lon, rtol=1e-9) for c_lat, c_lon in cells)
+
+
+def _encode_in_memory_tree(tree, feature_type="timeseries", missing_cells=()):
+    """Put the polytope tree under the MARS axes the encoder expects, fill synthetic values, encode.
+
+    The value of a cell is ``lon + 1000 * step_index + 100000 * level_index``. Cells listed in
+    ``missing_cells`` ((lat, lon) pairs) get ``None`` for every step/level, as FDB data that is missing.
+    """
     from covjsonkit.api import Covjsonkit
-    from polytope_feature.datacube.datacube_axis import IntDatacubeAxis
-    from polytope_feature.datacube.tensor_index_tree import TensorIndexTree
 
-    def node(name, values):
-        axis = IntDatacubeAxis()
-        axis.name = name
-        return TensorIndexTree(axis=axis, values=tuple(values))
-
-    top = node("class", ("od",))
-    parent = top
-    for name, values in [
-        ("date", (np.datetime64("2025-01-01T00:00:00"),)),
-        ("domain", ("g",)),
-        ("expver", ("0001",)),
-        ("levtype", ("sfc",)),
-        ("param", ("167",)),
-        ("stream", ("oper",)),
-        ("type", ("fc",)),
-    ]:
-        child = node(name, values)
-        parent.add_child(child)
-        parent = child
     step_node = tree.children[0]
-    parent.add_child(step_node)
 
-    def fill(n):
+    def fill(n, path):
+        path = {**path, n.axis.name: n.values}
         if not n.children and n.axis.name == "longitude":
-            n.result = [float(lon) + 1000 * s for s in range(2) for lon in n.values]
+            lat = path["latitude"][0]
+            n.result = [
+                None if _same_cell(lat, lon, missing_cells) else float(lon) + 1000 * s + 100000 * lev
+                for lev in range(len(path.get("levelist", (0,))))
+                for s in range(len(path.get("step", (0,))))
+                for lon in n.values
+            ]
         for child in n.children:
-            fill(child)
+            fill(child, path)
 
-    fill(step_node)
-    root = TensorIndexTree()
-    root.add_child(top)
-    return Covjsonkit().encode("CoverageCollection", "timeseries").from_polytope(root)
+    fill(step_node, {})
+    root = _under_mars_axes(step_node)
+    return Covjsonkit().encode("CoverageCollection", feature_type).from_polytope(root)
 
 
 def _coverage_summary(covjson):
@@ -829,6 +921,7 @@ def _coverage_summary(covjson):
     ]
 
 
+@requires_label_output
 class TestInMemoryPipeline:
     """Slice -> tag -> encode on an in-memory grid, with the compressed axes the API would use."""
 
@@ -922,6 +1015,235 @@ class TestInMemoryPipeline:
         assert [c for s in summary for c in s[1:3]] == pytest.approx([c for cell in want for c in cell])
 
 
+# -- Label output of every labelled feature (in-memory pipeline) --
+#
+# What polytope-mars -> polytope -> covjsonkit must produce for each feature that supports labels
+# (covjsonkit CHANGES_GUIDE / LABELS_INTERFACE / TIMESERIES_LABELS): ``mars:metadata.label`` on every
+# coverage when labels were sent (no ``label`` key otherwise), one coverage per requested point
+# (per polygon for polygons) in request order, and a point without data kept with ``null`` values.
+# The synthetic cell value is ``lon + 1000 * step_index + 100000 * level_index`` (see _encode_in_memory_tree).
+
+# feature -> output domain type and the shape of the in-memory grid it is run on; ``offsets`` are the
+# values of one coverage minus the cell longitude (timeseries: per step, vertical profile: per level)
+_POINT_OUTPUT = {
+    "timeseries": {"domain_type": "PointSeries", "steps": (0, 6), "levels": None, "offsets": [0, 1000]},
+    "position": {"domain_type": "PointSeries", "steps": (0,), "levels": None, "offsets": [0]},
+    "verticalprofile": {
+        "domain_type": "VerticalProfile",
+        "steps": (0,),
+        "levels": (500, 850),
+        "offsets": [0, 100000],
+    },
+}
+CELL_4 = (49.90621183571102, 11.25)  # nearest cell of (50.0, 11.3)
+
+
+def _coverages(covjson):
+    """(label, [(lat, lon), ...], values) per coverage; label is None when the key is absent."""
+    result = []
+    for c in covjson["coverages"]:
+        axes = c["domain"]["axes"]
+        if "composite" in axes:  # MultiPoint: x, y tuples
+            points = [(lat, lon) for lon, lat in axes["composite"]["values"]]
+        else:  # PointSeries / VerticalProfile: single x and y
+            points = list(zip(axes["y"]["values"], axes["x"]["values"]))
+        (range_,) = c["ranges"].values()
+        result.append((c["mars:metadata"].get("label"), points, range_["values"]))
+    return result
+
+
+@requires_label_output
+class TestLabelOutputPointFeatures:
+    """timeseries / position / verticalprofile: one coverage per requested point, labelled, in request order."""
+
+    FEATURES = list(_POINT_OUTPUT)
+
+    @pytest.fixture
+    def validation(self):
+        validation = TestLabelsValidation()
+        validation.setup_method()
+        return validation
+
+    def _run(self, validation, feature_name, points, labels, nearest=False, missing_cells=()):
+        spec = _POINT_OUTPUT[feature_name]
+        request = _guard_request(feature_name, labelled=False)
+        request["feature"]["points"] = [list(p) for p in points]
+        if labels is not None:
+            request["feature"]["labels"] = labels
+        feature = validation._build_request_shapes(request)[1]
+        axes = ["step", "latitude", "longitude"] + (["levelist"] if spec["levels"] else [])
+        compressed = [a for a in axes if a not in feature.uncompressed_axes()]
+        tree = _in_memory_tree(feature, compressed, nearest, spec["steps"], spec["levels"])
+        covjson = _encode_in_memory_tree(tree, feature_name, missing_cells)
+        assert covjson["domainType"] == spec["domain_type"] == feature.coverage_type()
+        return covjson
+
+    @staticmethod
+    def _assert_coverages(covjson, feature_name, cells, labels, missing=()):
+        """One coverage per entry of ``cells`` in order: coordinates, values, label (key only if labels sent)."""
+        offsets = _POINT_OUTPUT[feature_name]["offsets"]
+        spec = _POINT_OUTPUT[feature_name]
+        for c in covjson["coverages"]:
+            axes = c["domain"]["axes"]
+            if spec["domain_type"] == "VerticalProfile":
+                assert axes["z"]["values"] == list(spec["levels"]) and len(axes["t"]["values"]) == 1
+            else:
+                assert "z" not in axes and len(axes["t"]["values"]) == len(spec["steps"])
+        coverages = _coverages(covjson)
+        assert len(coverages) == len(cells)
+        for i, ((label, points, values), (lat, lon)) in enumerate(zip(coverages, cells)):
+            assert points == [pytest.approx((lat, lon))], f"coverage {i}"
+            if i in missing:
+                assert values == [None] * len(offsets), f"coverage {i}"
+            else:
+                assert values == pytest.approx([lon + off for off in offsets]), f"coverage {i}"
+        metadata = [c["mars:metadata"] for c in covjson["coverages"]]
+        if labels is None:
+            assert all("label" not in m for m in metadata)
+        else:
+            assert all("label" in m for m in metadata)
+            assert [m["label"] for m in metadata] == labels
+
+    @pytest.mark.parametrize("feature_name", FEATURES)
+    def test_labels_on_every_coverage_in_request_order(self, validation, feature_name):
+        """Labels (not sorted; one is 0 and one a string) are written per coverage, in request order."""
+        cells = [CELL_3, CELL_1, CELL_2]  # not in grid order either
+        labels = ["Zulu", 0, "Alpha"]
+        covjson = self._run(validation, feature_name, cells, labels)
+        self._assert_coverages(covjson, feature_name, cells, labels)
+
+    @pytest.mark.parametrize("feature_name", FEATURES)
+    def test_no_label_key_without_labels(self, validation, feature_name):
+        cells = [CELL_3, CELL_1, CELL_2]
+        covjson = self._run(validation, feature_name, cells, None)
+        self._assert_coverages(covjson, feature_name, cells, None)
+
+    @pytest.mark.parametrize("feature_name", FEATURES)
+    @pytest.mark.parametrize("labelled", [True, False], ids=["labels", "no-labels"])
+    @pytest.mark.parametrize(
+        "points, nearest",
+        [
+            ([CELL_1, CELL_1, CELL_4], False),  # the same cell requested twice
+            ([(48.0, 11.0), (48.0, 11.2), (50.0, 11.3)], True),  # different points snapping to one cell
+        ],
+        ids=["exact-duplicate", "nearest-snap"],
+    )
+    def test_two_points_in_one_cell_give_two_coverages(self, validation, feature_name, labelled, points, nearest):
+        labels = ["A", "B", "C"] if labelled else None
+        covjson = self._run(validation, feature_name, points, labels, nearest=nearest)
+        cells = [CELL_1, CELL_1, CELL_4]
+        self._assert_coverages(covjson, feature_name, cells, labels)
+        first, second, _ = _coverages(covjson)
+        assert first[1:] == second[1:]  # same cell: identical coordinates and values
+
+    @pytest.mark.parametrize("feature_name", FEATURES)
+    @pytest.mark.parametrize("labelled", [True, False], ids=["labels", "no-labels"])
+    @pytest.mark.parametrize("missing_index", [0, 1, 2], ids=["first", "middle", "last"])
+    def test_point_without_data_is_kept_with_null_values(self, validation, feature_name, labelled, missing_index):
+        """A requested point with no data keeps its coverage, position in the request and label; values are null."""
+        cells = [CELL_1, CELL_2, CELL_3]
+        labels = ["A", "B", "C"] if labelled else None
+        covjson = self._run(validation, feature_name, cells, labels, missing_cells=[cells[missing_index]])
+        self._assert_coverages(covjson, feature_name, cells, labels, missing={missing_index})
+        # null in the serialised CoverageJSON too
+        coverage = json.loads(json.dumps(covjson))["coverages"][missing_index]
+        (range_,) = coverage["ranges"].values()
+        assert range_["values"] == [None] * len(_POINT_OUTPUT[feature_name]["offsets"])
+        if labelled:
+            assert coverage["mars:metadata"]["label"] == labels[missing_index]
+
+
+def _rect(lat0, lat1, lon0, lon1):
+    return [[lat0, lon0], [lat0, lon1], [lat1, lon1], [lat1, lon0], [lat0, lon0]]
+
+
+def _grid_cells(lat0, lat1, lon0, lon1):
+    """The O80 grid cells (rounded lat, lon) inside a lat/lon rectangle (bounds chosen clear of any cell)."""
+    from polytope_feature.datacube.transformations.datacube_mappers.mapper_types.octahedral import (
+        OctahedralGridMapper,
+    )
+
+    mapper = OctahedralGridMapper("values", ["latitude", "longitude"], OCTAHEDRAL_N)
+    return {
+        (round(lat, 6), round(lon, 6))
+        for lat in mapper.first_axis_vals()
+        if lat0 <= lat <= lat1
+        for lon in mapper.second_axis_vals([lat])
+        if lon0 <= lon <= lon1
+    }
+
+
+# Two overlapping rectangles: A has rows 46.54/47.66/48.78, B rows 48.78/49.91; they share part of row 48.78
+POLYGON_A = (46.0, 49.3, 10.0, 14.0)
+POLYGON_B = (48.0, 50.5, 12.0, 16.0)
+
+
+@requires_label_output
+class TestLabelOutputPolygon:
+    """polygon: one MultiPoint coverage per polygon, labelled per polygon, in request order."""
+
+    @pytest.fixture
+    def validation(self):
+        validation = TestLabelsValidation()
+        validation.setup_method()
+        return validation
+
+    def _run(self, validation, rectangles, labels):
+        request = _guard_request("polygon", labelled=False)
+        rings = [_rect(*r) for r in rectangles]
+        request["feature"]["shape"] = rings if len(rings) > 1 else rings[0]
+        if labels is not None:
+            request["feature"]["labels"] = labels
+        feature = validation._build_request_shapes(request)[1]
+        compressed = [a for a in ["step", "latitude", "longitude"] if a not in feature.uncompressed_axes()]
+        tree = _in_memory_tree(feature, compressed, nearest=False, steps=(0,))
+        covjson = _encode_in_memory_tree(tree, "polygon")
+        assert covjson["domainType"] == "MultiPoint" == feature.coverage_type()
+        return covjson
+
+    @staticmethod
+    def _assert_coverages(covjson, rectangles, labels):
+        """One coverage per polygon, in request order, holding exactly the cells inside that polygon."""
+        coverages = _coverages(covjson)
+        assert len(coverages) == len(rectangles)
+        for (label, points, values), rectangle in zip(coverages, rectangles):
+            cells = [(round(lat, 6), round(lon, 6)) for lat, lon in points]
+            assert len(cells) == len(set(cells)), "a cell appears twice in one polygon's coverage"
+            assert set(cells) == _grid_cells(*rectangle)
+            assert values == pytest.approx([lon for _, lon in points])
+        metadata = [c["mars:metadata"] for c in covjson["coverages"]]
+        if labels is None:
+            assert all("label" not in m for m in metadata)
+        else:
+            assert all("label" in m for m in metadata)
+            assert [m["label"] for m in metadata] == labels
+
+    def test_test_polygons_overlap(self):
+        """Guard for the fixtures below: the two rectangles share cells, and each has cells of its own."""
+        a, b = _grid_cells(*POLYGON_A), _grid_cells(*POLYGON_B)
+        assert a & b and a - b and b - a
+
+    @pytest.mark.parametrize("order", [[POLYGON_A, POLYGON_B], [POLYGON_B, POLYGON_A]], ids=["A-B", "B-A"])
+    def test_overlapping_polygons_one_labelled_coverage_each(self, validation, order):
+        """Shared cells appear in both coverages; coverages follow the request order, not the labels'."""
+        labels = ["Zulu", "Alpha"]
+        covjson = self._run(validation, order, labels)
+        self._assert_coverages(covjson, order, labels)
+
+    @pytest.mark.parametrize("order", [[POLYGON_A, POLYGON_B], [POLYGON_B, POLYGON_A]], ids=["A-B", "B-A"])
+    def test_overlapping_polygons_without_labels(self, validation, order):
+        covjson = self._run(validation, order, None)
+        self._assert_coverages(covjson, order, None)
+
+    def test_single_polygon(self, validation):
+        covjson = self._run(validation, [POLYGON_A], ["Only"])
+        self._assert_coverages(covjson, [POLYGON_A], ["Only"])
+
+    def test_single_polygon_without_labels(self, validation):
+        covjson = self._run(validation, [POLYGON_A], None)
+        self._assert_coverages(covjson, [POLYGON_A], None)
+
+
 # -- Polygon labels: nesting depth and rings --
 
 
@@ -986,3 +1308,162 @@ class TestPolygonLabels:
         calculation), not by an explicit check; tighten the match when a clear error is added."""
         with pytest.raises(ValueError):
             self._polygon(shape)
+
+
+class TestLabelsRejectedForUnsupportedFeatures:
+    """Features that do not support labels reject them with a clear ValueError (no data access needed)."""
+
+    FEATURES = {
+        "boundingbox": {"points": [[0, 0], [1, 1]]},
+        "circle": {"center": [[0, 0]], "radius": 1},
+        "trajectory": {"points": [[0, 0, 0, 0], [1, 1, 1, 1]], "inflation": 0.1},
+        "frame": {"inner_box": [[0, 0], [1, 1]], "outer_box": [[-1, -1], [2, 2]]},
+        "shapefile": {"file": "does-not-exist.shp"},
+    }
+
+    @pytest.mark.parametrize("feature_type", list(FEATURES))
+    def test_labels_rejected(self, feature_type):
+        conf = Conflator(app_name="polytope_mars", model=PolytopeMarsConfig).load()
+        feature_class = pm_api.features[feature_type]
+        # Frame and Shapefile do not implement every abstract method yet, so stub those to be able to construct them.
+        stubs = {name: (lambda self: None) for name in feature_class.__abstractmethods__}
+        feature_class = type(feature_class.__name__, (feature_class,), stubs)
+        feature_config = {"type": feature_type, **self.FEATURES[feature_type], "labels": ["A", "B"]}
+        with pytest.raises(ValueError, match=f"labels are not supported for {feature_type} features"):
+            feature_class(feature_config, conf)
+
+    def test_every_non_label_feature_is_covered(self):
+        """Fails when a new feature is registered without either label support or a rejection test."""
+        label_features = {"timeseries", "verticalprofile", "polygon", "position"}
+        assert set(pm_api.features) - label_features == set(self.FEATURES)
+
+
+# -- Request-side label rules, every feature that supports labels --
+#
+# Rules (covjsonkit CHANGES_GUIDE / LABELS_GUIDE): labels are optional, a list with one entry per point
+# (one per polygon for polygons) in request order; entries are strings or whole numbers and unique; bool,
+# float, None and nested values are rejected. Checked on the built polytope shapes, no data access.
+
+_ABSENT = object()
+_UNIT_NAMES = {"timeseries": "points", "position": "points", "verticalprofile": "points", "polygon": "polygons"}
+_POINTS = [[48.0, 11.0], [-9.10, 38.78], [51.5, 6.5]]
+_RINGS = [_square(0, 4), _square(6, 10), _square(12, 16)]
+
+
+def _labelled_request(feature_name, labels=_ABSENT, n_units=3):
+    """A valid request for ``feature_name`` with ``n_units`` points/polygons and the given labels (or none)."""
+    request = _guard_request(feature_name, labelled=False)
+    feature = request["feature"]
+    if feature_name == "polygon":
+        feature["shape"] = _RINGS[:n_units]
+    else:
+        feature["points"] = [list(p) for p in _POINTS[:n_units]]
+    if labels is not _ABSENT:
+        feature["labels"] = labels
+    return request
+
+
+class TestRequestSideLabelRules:
+    """Label rules for timeseries, position, verticalprofile and polygon (no FDB/GribJump needed)."""
+
+    LABELLED = list(_UNIT_NAMES)
+
+    @pytest.fixture
+    def validation(self):
+        validation = TestLabelsValidation()
+        validation.setup_method()
+        return validation
+
+    @staticmethod
+    def _tags(preq):
+        """Tags of the per-point / per-polygon shapes inside the Union the feature built, in order."""
+        union = next(s for s in preq.shapes if isinstance(s, shapes.Union))
+        return [s.tag for s in union._shapes]
+
+    def _build(self, validation, feature_name, labels=_ABSENT, n_units=3):
+        return validation._build_request_shapes(_labelled_request(feature_name, labels, n_units))
+
+    # -- accepted --
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    def test_labels_absent_works_and_tags_carry_none(self, validation, feature_name):
+        preq, feature = self._build(validation, feature_name)
+        assert feature.labels is None
+        assert self._tags(preq) == [(0, None), (1, None), (2, None)]
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    def test_labels_explicit_none_is_treated_as_absent(self, validation, feature_name):
+        preq, feature = self._build(validation, feature_name, labels=None)
+        assert feature.labels is None
+        assert self._tags(preq) == [(0, None), (1, None), (2, None)]
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    def test_tags_follow_request_order(self, validation, feature_name):
+        """Labels are not sorted: tag i is (i, label i), in the order of the points / rings in the request."""
+        labels = ["Zulu", 7, "Alpha"]
+        preq, feature = self._build(validation, feature_name, labels)
+        assert self._tags(preq) == [(0, "Zulu"), (1, 7), (2, "Alpha")]
+        union = next(s for s in preq.shapes if isinstance(s, shapes.Union))
+        if feature_name == "polygon":
+            assert [s._points for s in union._shapes] == [[list(p) for p in ring] for ring in _RINGS]
+        else:
+            assert [s.values for s in union._shapes] == [[p] for p in _POINTS]
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    def test_single_unit_with_one_label(self, validation, feature_name):
+        preq, _ = self._build(validation, feature_name, ["Only"], n_units=1)
+        assert self._tags(preq) == [(0, "Only")]
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    def test_whole_number_and_string_labels_accepted(self, validation, feature_name):
+        preq, _ = self._build(validation, feature_name, [0, "1", 2])
+        assert self._tags(preq) == [(0, 0), (1, "1"), (2, 2)]
+
+    # -- rejected --
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    @pytest.mark.parametrize("labels", [["A", "B"], ["A", "B", "C", "D"], []], ids=["too-few", "too-many", "empty"])
+    def test_count_mismatch(self, validation, feature_name, labels):
+        unit = _UNIT_NAMES[feature_name]
+        with pytest.raises(ValueError) as excinfo:
+            self._build(validation, feature_name, labels)
+        message = str(excinfo.value)
+        assert "Number of labels (" in message
+        assert f"must match number of {unit}" in message
+        assert f"Number of labels ({len(labels)}) must match number of {unit} (3)" in message
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    @pytest.mark.parametrize(
+        "labels",
+        [["A", "A", "B"], ["A", "B", "A"], [1, 2, 1], ["A", "A", "A"]],
+        ids=["adjacent", "split", "int", "all"],
+    )
+    def test_duplicate_labels(self, validation, feature_name, labels):
+        with pytest.raises(ValueError) as excinfo:
+            self._build(validation, feature_name, labels)
+        assert "labels must be unique" in str(excinfo.value)
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    @pytest.mark.parametrize(
+        "bad_label",
+        [True, False, 1.5, 2.0, None, ["a"], [["a"]], {"a": 1}, ("a",)],
+        ids=["True", "False", "float", "whole-float", "None", "list", "nested-list", "dict", "tuple"],
+    )
+    @pytest.mark.parametrize("position", [0, 2], ids=["first", "last"])
+    def test_wrong_label_type(self, validation, feature_name, bad_label, position):
+        labels = ["A", "B", "C"]
+        labels[position] = bad_label
+        with pytest.raises(ValueError) as excinfo:
+            self._build(validation, feature_name, labels)
+        assert "labels must be strings or integers" in str(excinfo.value)
+
+    @pytest.mark.parametrize("feature_name", LABELLED)
+    @pytest.mark.parametrize(
+        "labels",
+        ["ABC", 3, 1.5, True, {"a": 1, "b": 2, "c": 3}, ("A", "B", "C")],
+        ids=["str", "int", "float", "bool", "dict", "tuple"],
+    )
+    def test_labels_must_be_a_list(self, validation, feature_name, labels):
+        with pytest.raises(ValueError) as excinfo:
+            self._build(validation, feature_name, labels)
+        assert "must be a list" in str(excinfo.value)
