@@ -1,11 +1,13 @@
 from polytope_feature import shapes
 
 from ..feature import Feature
+from ..utils.labels import reject_labels
 
 
 class Path(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "trajectory"
+        reject_labels(feature_config, "trajectory")
         self.points = feature_config.pop("points", [])
         if "axes" in feature_config:
             self.axes = feature_config.pop("axes")

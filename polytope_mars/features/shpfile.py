@@ -2,6 +2,7 @@ import geopandas as gpd
 from polytope_feature import shapes
 
 from ..feature import Feature
+from ..utils.labels import reject_labels
 
 
 # Function to convert POLYGON and MULTIPOLYGON to points
@@ -24,6 +25,7 @@ def get_coords(geom):
 class Shapefile(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "shapefile"
+        reject_labels(feature_config, "shapefile")
         self.file = feature_config.pop("file")
         self.df = gpd.read_file(self.file)
 
