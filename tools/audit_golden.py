@@ -33,8 +33,7 @@ warnings.filterwarnings("ignore")
 from covjsonkit.param_db import get_params  # noqa: E402
 
 from polytope_mars.testing.fake_gribjump import decode_value  # noqa: E402
-from polytope_mars.testing.golden import (build_fake, load_case,  # noqa: E402
-                                          run_case_dict)
+from polytope_mars.testing.golden import build_fake, load_case, run_case_dict  # noqa: E402
 
 SHORTNAME = {k: v["shortname"] for k, v in get_params(SimpleNamespace(param_db="ecmwf")).items()}
 
