@@ -23,7 +23,7 @@ array-backed spatial node (:mod:`polytope_mars.spatial_node`) holding ``coordina
 ``indexes`` (8 B/point).  Those arrays are built by ``prepare`` and are resident for the *whole*
 request, not per call, and they are what ``limits.max_tree_bytes`` prices (half the memory budget by
 default, :mod:`polytope_mars.limits`); a call adds only the sort its index ranges come from, which the
-15 calibration runs of MEASUREMENTS.md put at ~0 B/point.  A unit is therefore not charged for them.
+15 calibration runs of docs/design/measurements.md put at ~0 B/point.  A unit is therefore not charged for them.
 
 **The values the Python side holds**: ``limits.bytes_per_value`` per value (~24 B measured: the
 leaf arrays plus the float64 field copy the block walker hands to the encoder).  A unit's fields

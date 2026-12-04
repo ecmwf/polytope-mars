@@ -1,6 +1,6 @@
 """What the planner pays for: the four terms of :class:`polytope_mars.sizing.UnitSizing`.
 
-The shapes below are the measured ones (MEASUREMENTS.md, ``tools/measure_memory.py ranges
+The shapes below are the measured ones (docs/design/measurements.md, ``tools/measure_memory.py ranges
 calibrate targets``), so these tests state what a deployed worker will do with a given budget, not
 only that the arithmetic is self-consistent.
 

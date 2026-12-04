@@ -12,7 +12,11 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from polytope_mars.field_stream import GroupAssembler, field_key_sequence, require_per_field_consumption
+from polytope_mars.field_stream import (
+    GroupAssembler,
+    field_key_sequence,
+    require_per_field_consumption,
+)
 from polytope_mars.testing.golden import build_fake, load_case, make_polytope_mars
 
 GOLDEN = Path(__file__).parent / "golden"

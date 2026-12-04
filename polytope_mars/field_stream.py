@@ -48,8 +48,9 @@ def require_per_field_consumption(datacube) -> None:
 
     The extractor sizes a multi-group unit on the assumption that the Python side holds one field
     group, which only ``get_iter`` gives it; a datacube without it would hold the whole call while
-    being priced for one group.  polytope-feature ships ``get_iter`` since the release this worker
-    requires, so this is a version check with a message that says what to do.
+    being priced for one group.  ``get_iter`` comes with polytope-python >= 2.1.23 (the first release with
+    polytope PR #565), which is what polytope-mars requires, so this is a version check with a message
+    that says what to do.
     """
     if not callable(getattr(datacube, "get_iter", None)):
         raise RuntimeError(

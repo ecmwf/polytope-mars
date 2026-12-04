@@ -108,7 +108,7 @@ class FakeExtractResult:
 
     Built from the buffer and the length of each range, never from one array per range: a HEALPix
     field of a Europe box has ~300k ranges, and synthesising an array for each of them cost the
-    measurements more than everything they were measuring (MEASUREMENTS.md).
+    measurements more than everything they were measuring (docs/design/measurements.md).
     """
 
     __slots__ = ("_lengths", "_views", "values_flat")

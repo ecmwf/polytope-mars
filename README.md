@@ -136,8 +136,12 @@ An example config can be found here [example_config.json](example_config.json). 
 
 1. **datacube:** This option is used to set up what type of datacube is being used at the moment, currently only gribjump is supported.
 2. **options** These are the options used by polytope for interpreting the data available.
-3. **encoders** Settings of the output encoders: `covjson.param_db`, the parameter database names and units come from, and `tensogram` (fragment size, compression).
-4. **limits** What a request may cost: `max_polygon_points`, and the memory bounds of an extraction (`memory_budget_bytes`, `max_tree_bytes`, `max_points_per_field`) that the extraction is split and refused by.
+3. **encoders** Settings of the output encoders: `covjson.param_db`, the parameter database names and units come from, `covjson.max_fragment_bytes`, and `tensogram` (fragment size, compression). See the [configuration reference](docs/user_guide/configuration.md#encoders).
+4. **limits** What a request may cost: `max_polygon_points`, and the memory bounds of an extraction (`memory_budget_bytes`, which plans the units of area features, and `max_tree_bytes`, `max_points_per_field`, which refuse requests). See the [configuration reference](docs/user_guide/configuration.md#limits).
+
+### Streaming
+
+Results are produced as a stream. For area features (bounding box, polygon, circle, frame, shapefile) the memory a request needs then depends on the size of one extraction unit, planned against `limits.memory_budget_bytes`, and not on the size of the answer; the same holds for trajectories over `hdate`; point features (time series, position, vertical profile, other trajectories) are fetched with one call that the budget does not split, and CovJSON holds those collections until the end. Use `PolytopeMars.extract_stream(request)` to get the output as `bytes` fragments (`extract(request)` still returns the whole CoverageJSON as a dict), and the `format` key (`covjson`, the default, or `tensogram` with `pip install polytope-mars[tensogram]`) to choose the output format. See [Streaming](docs/user_guide/streaming.md) for how it works, the errors and the output changes, and the [developer guide](docs/design/streaming.md).
 
 
 ## Acknowledgements

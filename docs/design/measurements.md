@@ -1,4 +1,22 @@
-# Legacy pipeline measurements
+# Measurements behind the streaming pipeline
+
+## Summary
+
+- Legacy `extract()` + `json.dumps` peaked at 400-850 B per output value (5.2 GB for a 6.3M-value EFAS request);
+  the streaming path holds the sliced tree plus one extraction unit, about 20-25 B/value (163 MB for the same request).
+- The sizing model (`polytope_mars/sizing.py`) is calibrated here: gribjump holds 8 B/value + a bitmap + 96 B per
+  index range; the Python side costs 32 B/value (`limits.bytes_per_value`); the encoder costs twice its fragment size.
+- The request tree costs 24 B/point after `prepare` and is priced at 40 B/point before slicing
+  (`limits.bytes_per_point_tree`); a merged date/time axis multiplies it by the number of datetimes.
+- One field is never split; a budget too small for one field refuses the request. Whole-field index ranges let the
+  24-hour HEALPix Europe request that was OOM-killed on LUMI run in one call at 803 MB.
+- `format: tensogram` has the same peak as CovJSON and 8-30x smaller output.
+- The file is a chronological log: later sections supersede earlier ones (e.g. the `bytes_per_value = 128` of the
+  first sizing section became 32 once the per-field `get_iter` seam and whole-field ranges landed, and the
+  "1 GB single fragment" of the CovJSON encoder was removed by its `max_fragment_bytes`). Machine-specific paths, environment names
+  (`.venv`, `.venv-legacy`) and polytope-feature commit hashes refer to the development environment, not to a release.
+
+## Legacy pipeline measurements
 
 Produced by `python tools/measure_memory.py [slice|get|e2e]` with the pristine oracle environment
 (`.venv-legacy`: polytope-python 2.1.20, covjsonkit 0.2.26, numpy 2.4.6, Python 3.11) against the fake

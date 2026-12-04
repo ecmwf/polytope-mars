@@ -160,7 +160,7 @@ The above would throw an error that `step` has been over subscribed.
 
 Ideally an valid mars request should be able to accept a valid `feature` and the polytope-mars request be valid but this may not always be true.
 
-Users can include the `format` key however initally the only value available will be `covjson` or `application/json+covjson`, these will be the default values if `format` is not included. Further formats may be added in the future.
+Users can include the `format` key to choose the output format: `covjson` (CoverageJSON, the default when `format` is not included) or `tensogram` (needs `pip install polytope-mars[tensogram]`). Any other value is refused with `Unsupported output format '<value>'; supported formats: covjson, tensogram`; the former alias `application/json+covjson` is not accepted. See [Streaming](../user_guide/streaming.md) for the formats, their content types and how the result is produced.
 
 ### Features
 

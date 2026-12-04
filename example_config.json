@@ -98,7 +98,14 @@
     },
     "encoders": {
         "covjson": {
-            "param_db": "ecmwf"
+            "param_db": "ecmwf",
+            "max_fragment_bytes": 8388608
+        },
+        "tensogram": {
+            "max_fragment_bytes": 8388608,
+            "compression": "zstd",
+            "compression_level": null,
+            "hash": "xxh3"
         }
     },
     "limits": {

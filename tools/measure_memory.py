@@ -1,7 +1,7 @@
 """Memory/time measurements of the legacy extraction pipeline against the fake gribjump.
 
 Not a test. Each scenario runs in its own subprocess (clean RSS, own peak RSS); the parent
-prints Markdown tables (the source of MEASUREMENTS.md).
+prints Markdown tables (the source of docs/design/measurements.md).
 
     python tools/measure_memory.py                 # everything
     python tools/measure_memory.py slice get       # some groups
