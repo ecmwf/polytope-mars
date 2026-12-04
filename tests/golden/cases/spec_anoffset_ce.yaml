@@ -1,0 +1,57 @@
+description: anoffset ce
+grid: efas_local_regular
+request:
+  class: ce
+  stream: efas
+  type: fc
+  levtype: sfc
+  expver: '0001'
+  origin: ecmf
+  domain: g
+  model: lisflood
+  date: '20240101'
+  time: '0000'
+  param: '240023'
+  step: 6/12/18
+  anoffset: '18'
+  feature:
+    type: timeseries
+    points:
+    - - 50.75
+      - 7.1
+    - - 50.7
+      - 7.15
+    time_axis: step
+fake:
+  axes:
+    class:
+    - ce
+    stream:
+    - efas
+    type:
+    - fc
+    levtype:
+    - sfc
+    expver:
+    - '0001'
+    origin:
+    - ecmf
+    domain:
+    - g
+    model:
+    - lisflood
+    date:
+    - '20240101'
+    time:
+    - '0000'
+    param:
+    - '240023'
+    step:
+    - '6'
+    - '12'
+    - '18'
+    anoffset:
+    - '18'
+checks:
+  domainType: MultiPointSeries
+  coverages: 1
