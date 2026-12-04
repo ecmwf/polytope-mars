@@ -332,7 +332,8 @@ class PolytopeMars:
             # Spans, times become their own Select), mirroring the climate-dt
             # date/time handling. Previously the date and time axes were merged
             # into a single datetime axis; now they are separate.
-            separate_datetime = request.get("class") == "ce"
+            # Oracle-only: exercise the non-EFAS hindcast encoder rule too.
+            separate_datetime = request.get("class") == "ce" or (has_hdate and feature_type == "timeseries")
 
             # When the time axis is month or year, there is no "date" key in
             # the request – "time" may also be absent.  Only pop "time" when it
@@ -629,7 +630,7 @@ class PolytopeMars:
                 coverage = encoder.from_polytope_step(result)
             else:
                 coverage = encoder.from_polytope(result)
-        elif request["class"] == "ce":
+        elif request["class"] == "ce" or ("hdate" in request and feature_type == "timeseries"):
             coverage = encoder.from_polytope_reforecast(result)
         else:
             coverage = encoder.from_polytope(result)
