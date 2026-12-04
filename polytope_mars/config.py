@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
@@ -14,6 +14,8 @@ class DatacubeConfig(ConfigModel):
 class CovjsonEncoderConfig(ConfigModel):
     #: name of the parameter database (``covjsonkit/data/<param_db>``)
     param_db: str = "ecmwf"
+    #: full compatibility policy, server-side only; legacy is planned for retirement after one release
+    layout: Literal["legacy", "spec"] = "spec"
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024

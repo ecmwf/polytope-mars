@@ -31,6 +31,25 @@ The extraction loop knows nothing about output formats and the encoders know not
 at the **block IR** (`polytope_mars/blocks.py`): plain data objects, so that an encoder in another package
 (covjsonkit) can consume them structurally without importing polytope-mars.
 
+## Output policy
+
+The API resolves the server's `encoders.covjson.layout` once into an immutable `OutputPolicy` and
+passes it in `RequestHeader.output_policy` to the planner, with the same layout explicitly passed to
+covjsonkit. The server default is `spec`; historical producers without a policy retain `legacy`.
+`RequestHeader.include_z` records actual vertical presence, not the number of levels. The header's
+`layout` property exposes the resolved selection structurally without a covjsonkit import of PM.
+Tensogram always selects the historical physical/time plan, independently of this CovJSON option.
+
+The legacy Plan classes and `legacy_format.py` retain their formatting/grouping contract. Spec Plan
+variants share physical group enumeration but use the scalar helpers in `spec_format.py`, valid UTC
+times, normalized anoffset metadata, and distinct hdate+time run references. Spec hindcasts use
+request-local independent date/hdate/time axis options; legacy slicing options do not change.
+
+This foundation does not yet add logical MultiPointSeries assembly or point-tag expansion. Final v2
+golden expectations are imported from the non-streaming oracle and later-stage cases are explicit
+strict xfails. See `tests/golden/README.md`; never generate spec expected bytes from the stream.
+
+
 ## The block IR (`polytope_mars/blocks.py`)
 
 All classes are frozen dataclasses.

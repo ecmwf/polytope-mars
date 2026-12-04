@@ -52,27 +52,9 @@ from typing import Any, Iterator
 import numpy as np
 
 from . import spatial_node
-from .blocks import (
-    CoordsBlock,
-    FieldGroup,
-    GroupEnd,
-    ParamInfo,
-    RequestHeader,
-    ValuesBlock,
-)
-from .coverage_plan import (
-    GroupPlan,
-    TreeInfo,
-    analyse_tree,
-    make_plan,
-    spatial_children,
-)
-from .field_stream import (
-    GroupAssembler,
-    branch_field_keys,
-    lazy_unit_fields,
-    require_per_field_consumption,
-)
+from .blocks import CoordsBlock, FieldGroup, GroupEnd, ParamInfo, RequestHeader, ValuesBlock
+from .coverage_plan import GroupPlan, TreeInfo, analyse_tree, make_plan, spatial_children
+from .field_stream import GroupAssembler, branch_field_keys, lazy_unit_fields, require_per_field_consumption
 from .limits import format_bytes, tree_byte_limit
 from .sizing import DEFAULT_FRAGMENT_BYTES, UnitSizing
 from .tree_units import GroupSpec, plan_units, unit_select
@@ -422,7 +404,8 @@ class BlockExtractor:
         """``(api, tree)``: the datacube, the sliced request tree.  Nothing is prepared yet."""
         from polytope_feature.polytope import Polytope, Request
 
-        shapes = self.pm._create_base_shapes(self.request, self.feature_type)
+        spec_hindcast = self.header.layout == "spec" and "hdate" in self.request
+        shapes = self.pm._create_base_shapes(self.request, self.feature_type, separate_datetime=spec_hindcast)
         shapes.extend(self.feature.get_shapes())
         preq = Request(*shapes)
 
@@ -431,6 +414,14 @@ class BlockExtractor:
             raise NotImplementedError(f"Datacube type '{self.conf.datacube.type}' not found")
         handle = self.pm.datacube_factory() if self.pm.datacube_factory is not None else self.pm._default_gribjump()
         options = self.conf.options.model_dump()
+        if spec_hindcast:
+            options["axis_config"] = [
+                mapping for mapping in options["axis_config"] if mapping["axis_name"] not in ("date", "hdate", "time")
+            ]
+            options["axis_config"].extend(
+                {"axis_name": axis, "transformations": [{"name": "type_change", "type": kind}]}
+                for axis, kind in (("date", "date"), ("hdate", "date"), ("time", "time"))
+            )
         # polytope-feature gives every spatial sub-tree of a prepared tree one array-backed node
         # (:mod:`polytope_mars.spatial_node`), which every tree reader here expects: the gribjump index ranges
         # come from one sort of the whole field's indexes (hundreds instead of hundreds of thousands on
@@ -483,7 +474,8 @@ class BlockExtractor:
     def _plan(self, tree):
         """``(info, plan, groups)``: the field groups of ``tree`` in legacy coverage order."""
         info = analyse_tree(tree)
-        plan = make_plan(info, self.feature_type, self.header.domain_type, self.role, self.request)
+        kwargs = {"policy": self.header.output_policy} if self.header.output_policy is not None else {}
+        plan = make_plan(info, self.feature_type, self.header.domain_type, self.role, self.request, **kwargs)
         groups = plan.groups()
         logger.debug("%s: %d field groups planned", self.pm.id, len(groups))
         return info, plan, groups

@@ -12,7 +12,7 @@ integers, `null` means "off" or "use the derived value" where stated.
 ```json
 {
     "encoders": {
-        "covjson": {"param_db": "ecmwf", "max_fragment_bytes": 8388608},
+        "covjson": {"param_db": "ecmwf", "layout": "spec", "max_fragment_bytes": 8388608},
         "tensogram": {"max_fragment_bytes": 8388608, "compression": "zstd", "compression_level": null, "hash": "xxh3"}
     },
     "limits": {
@@ -34,8 +34,12 @@ default), `encoders.tensogram` configures `"format": "tensogram"` (`polytope_mar
 | key | type | default | unit | what it does | when to change it |
 | --- | --- | --- | --- | --- | --- |
 | `param_db` | string | `"ecmwf"` | name | The parameter database that parameter ids, short names, long names and units are read from (covjsonkit's `data/<param_db>/`). `"ecmwf"` and `"dwd"` exist. An unknown name raises `Invalid param_db name` or `Unknown param_db`. | When serving DWD data. Note that `param_db` is also used to resolve parameter names for every format, not only CovJSON. |
+| `layout` | `"legacy"` or `"spec"` | `"spec"` | policy | Full CovJSON compatibility switch, applied once to both coverage planning and serialization. `spec` uses longitude-first tuples, x/y/(z) axes, split reference systems, scalar ranges and valid UTC times (reference + step − anoffset for classes ce/ef/gf). Non-EFAS hindcasts use hdate + time as their run reference. `legacy` preserves the previous streaming bytes, including its time/metadata and grouping rules. Never a request key. | Use `legacy` only while migrating clients. It is planned for retirement after one release; the precise retirement release remains to be confirmed. Tensogram planning and output are unaffected. |
 | `max_fragment_bytes` | integer, > 0 | `8388608` (8 MiB, covjsonkit's `DEFAULT_MAX_FRAGMENT_BYTES`) | bytes | Upper bound on the size of the **array text** (coordinates and values) of each piece the CovJSON encoder yields for a block of a *streamed* domain (`MultiPoint`, and `Trajectory` over `hdate`); a piece always holds at least one point. Also the `fragment_bytes` term of the memory sizing: the planner reserves **twice** this value out of `limits.memory_budget_bytes`. | Lower it to bound the encoder's array text more tightly (it buys the planner back room for larger extraction units); raise it for fewer, larger pieces. Rarely needed. |
 
+The spec migration is staged: multi-point timeseries (MultiPointSeries), point identity/labels and area
+MultiPointSeries follow the layout/time foundation. The golden corpus records these pending contracts explicitly;
+the switch is a full compatibility policy, not a cosmetic coordinate-order override.
 What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py` module docstring):
 
 * the *structural* pieces are written whole whatever the value: the opening of the collection, the opening of a
