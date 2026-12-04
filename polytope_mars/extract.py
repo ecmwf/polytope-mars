@@ -399,6 +399,9 @@ class BlockExtractor:
             timings[f"units_get_{name}"] = count
         timings["get_ms_max"] = round(c.get_seconds_max * 1000, 3)
         timings["buffered_fields_max"] = c.buffered_fields_max
+        point_buffer_max = getattr(self.encoder, "point_buffer_estimated_bytes_max", None)
+        if point_buffer_max is not None:
+            timings["point_buffer_estimated_bytes_max"] = point_buffer_max
         timings["max_rss_bytes"] = max_rss_bytes()
         n_cov = getattr(self.encoder, "n_coverages", None)
         timings["n_coverages"] = n_cov if n_cov is not None else c.n_groups
@@ -553,6 +556,7 @@ class BlockExtractor:
             coverage_key=getattr(g, "coverage_key", None),
             series_times=getattr(g, "series_times", ()),
             time_index=getattr(g, "time_index", 0),
+            series_key=plan.coverage_key(g) if hasattr(plan, "coverage_key") else (),
         )
 
     def _node_tag_ids(self, node):

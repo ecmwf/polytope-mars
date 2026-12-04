@@ -1,4 +1,4 @@
-# Per-case strict xfail reasons for the final v3 contract (never intermediate targets).
+# Point reasons retained until the integrated v3 byte comparisons have passed.
 cdt_timeseries: '§3 MultiPointSeries'
 efas_timeseries_series_major: '§3 MultiPointSeries'
 o1280_timeseries_steps: '§3 MultiPointSeries'

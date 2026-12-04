@@ -100,7 +100,8 @@
         "covjson": {
             "param_db": "ecmwf",
             "layout": "spec",
-            "max_fragment_bytes": 8388608
+            "max_fragment_bytes": 8388608,
+            "max_point_buffer_bytes": 33554432
         },
         "tensogram": {
             "max_fragment_bytes": 8388608,

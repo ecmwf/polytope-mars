@@ -2,7 +2,7 @@ from typing import Literal, Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -21,6 +21,8 @@ class CovjsonEncoderConfig(ConfigModel):
     max_fragment_bytes: int = 8 * 1024 * 1024
     #: total RAM for pending area-series values; zero is disk-only (safe default)
     spill_memory_limit: int = 0
+    #: conservative retained-array/output model cap for spec point coverages (not the caller's whole-tree get)
+    max_point_buffer_bytes: int = Field(default=32 * 1024 * 1024, strict=True, gt=0)
 
     @field_validator("spill_memory_limit", mode="before")
     @classmethod

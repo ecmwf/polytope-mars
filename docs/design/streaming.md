@@ -46,12 +46,26 @@ times, normalized anoffset metadata, and distinct hdate+time run references. Spe
 request-local independent date/hdate/time axis options; legacy slicing options do not change.
 
 Spec area planning lives separately in `area_series.py`: one physical group per instant, with
-explicit run/member series identity. Only CovJSON spec headers set `extra.series_kind = "area"`
-and domain `MultiPointSeries`; extraction dispatch uses that marker, never MPS domain type alone
-(point MPS must not accidentally enter the budgeted area path). Groups are ordered run/member/time,
-finishing each active spill as soon as possible; the writer replays its polygons in request order.
-Final v3 area-MPS expectations come from the non-streaming oracle. Only the separate point MPS/tag
-expansion stage remains strict-xfailed; never generate expected bytes from the stream.
+explicit run/member series identity. CovJSON spec area headers set `extra.series_kind = "area"`
+and domain `MultiPointSeries`; extraction dispatch uses that marker, never MPS domain type alone.
+Groups are ordered run/member/time, finishing each active spill as soon as possible; the writer
+replays polygons in request order.
+
+Spec timeseries selects point `MultiPointSeries` from the requested identity count, not unique snapped
+cells, and sets `extra.series_kind = "point"`. Its plan keeps levels together on the whole-tree point
+extraction route. Covjsonkit assembles each logical member/run with a canonical lat/lon-sorted cell
+dictionary, point-major levels, per-request mappings and typed labels. PointSeries/position/vertical-
+profile tags expand in request order, including duplicates and null cells. Longitude remains compressed;
+the shared tag reader and nearest-query retagging preserve exact request membership.
+
+Spec point buffering optionally refuses a request above `max_point_buffer_bytes`, a conservative
+retained-array/output model bound. The default is unlimited; high-water timing metadata is still
+reported. Cleanup covers both point buffers and area spills on failure/abandonment. This does not
+make the point producer's earlier whole-tree get budget-bounded. Tensogram adds minimal point
+schema-2 identity metadata while retaining field-major grouping; areas and trajectories retain schema 1.
+
+Final v3 golden bytes are imported from the independent non-streaming oracle for all 52 cases.
+See `tests/golden/README.md`; never generate spec expected bytes from the stream.
 
 
 ## The block IR (`polytope_mars/blocks.py`)
@@ -64,7 +78,7 @@ All classes are frozen dataclasses.
 | field | meaning |
 | --- | --- |
 | `feature_type` | the request's feature type (`boundingbox`, `polygon`, `timeseries`, ...) |
-| `domain_type` | `"MultiPoint"`, area `"MultiPointSeries"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
+| `domain_type` | `"MultiPoint"`, point/area `"MultiPointSeries"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
 | `time_axis` | which group-path key feeds the `t` axis: `"date"`, `"hdate"`, `"step"` or `"month"` |
 | `parameters` | tuple of `ParamInfo(id, shortname, name, unit, description)` in emission order |
 | `mars_metadata` | request keys common to all coverages, insertion order kept |
@@ -82,12 +96,16 @@ historical producers. The spec plan supplies an explicit raw run/member key, a s
 planned time tuple and each group's index in it. Instant `t` remains separate. Metadata omits step,
 and sparse groups do not shorten the planned axis. `area_series.area_plan` wraps the existing spec
 MultiPoint plan rather than changing any point writer or the Tensogram plan.
+Point series separately carry `series_key=()` by default: the spec point plan supplies raw run/member/
+extra-axis identity without consulting serialized metadata. These point and area fields are not
+interchangeable. The combined encoder routes area blocks before any point-buffer accounting.
 
 **`CoordsBlock(group, lat, lon, tag_ids=None)`** — the group's coordinates, two float64 arrays of `n_points`.
 Optional int32 `tag_ids` has exactly one entry per coordinate pair and indexes `header.tag_sets`. It is read in
 prepared coordinate order, concatenated/remapped across spatial nodes. Uniform ids are broadcast views rather
 than a Python tag object per point. The spec area writer partitions by these ids, including overlaps.
-Legacy CovJSON and Tensogram ignore them, preserving their union output.
+Spec point writers use them for request identity/mapping. Tensogram schema 2 serializes point tags;
+area Tensogram and legacy CovJSON retain their union output.
 
 **`ValuesBlock(group, param, level, values)`** — one field: float64 array of `n_points`, NaN where missing; `level`
 is one of `group.levels`, or `None` when `levels == ()`.

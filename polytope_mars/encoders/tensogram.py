@@ -30,7 +30,7 @@ ecmwf/polytope-mars#100, which first described a tensogram layout for feature ex
 =========================== ===============================================================
 ``source``                  always ``"polytope-mars"``
 ``schema``                  always ``"polytope-feature-extraction"``
-``schema_version``          this definition's version, currently 1
+``schema_version``          2 for timeseries/position/verticalprofile; 1 for unchanged areas/trajectories
 ``feature_type``            the request's feature type ("boundingbox", "timeseries", ...)
 ``domain_type``             "MultiPoint" | "PointSeries" | "VerticalProfile" | "Trajectory"
 ``time_axis``               the request key the ``time_values`` come from: date/hdate/step/month
@@ -72,6 +72,24 @@ Per-object metadata (``base[i]``) describes one tensor, always 1-D ``float64``:
 A consumer rebuilds a coverage by collecting the messages with one ``coverage`` value and, per
 ``(name, mars.levelist)``, concatenating the tensors in ``point_offset`` order.  ``point_offset`` is 0
 and ``n_values == n_points`` unless the coverage is larger than ``max_fragment_bytes`` (below).
+
+Point identity (schema 2)
+=========================
+
+Point requests keep the same field-major tensor order and float64 numeric payloads. The header adds
+``point_inventory``: ``[[request_index, label_or_null], ...]`` in request order. The trailer adds the
+final append-only ``point_tag_sets`` table: each entry is a list of ``[request_index, label_or_null]``.
+A latitude tensor's base metadata adds integer ``point_tag_ids`` parallel to exactly that tensor slice;
+use its ``point_offset`` when concatenating fragments. Ids address the trailer table (not a partial
+header table). Expand each cell for every request in its tag set, preserving inventory order; retain
+NaN values for wholly missing requested points. Labels retain string/int/null CBOR types, never floats.
+The table is mandatory for reconstruction, so consumers must read the trailer. No point identity
+extension is applied to area/trajectory messages. This is independent of the CovJSON layout knob.
+
+Inline CBOR ids are the minimal schema-2 extension: metadata grows linearly with the coordinate
+fragment, and the final table/inventory grow with requested point count. They are not covered by the
+raw numeric payload fragment limit. A future integer-tensor table could tighten this bound without
+changing field-major grouping; consumers must explicitly support the schema-2 metadata contract.
 
 Why this shape
 ==============
@@ -117,7 +135,7 @@ from typing import Any, Iterator
 
 import numpy as np
 
-__all__ = ["DEFAULT_MAX_FRAGMENT_BYTES", "SCHEMA", "SCHEMA_VERSION", "TensogramEncoder"]
+__all__ = ["DEFAULT_MAX_FRAGMENT_BYTES", "POINT_SCHEMA_VERSION", "SCHEMA", "SCHEMA_VERSION", "TensogramEncoder"]
 
 #: Default upper bound on the raw bytes behind one message of :meth:`TensogramEncoder.encode_iter`.
 DEFAULT_MAX_FRAGMENT_BYTES = 8 * 1024 * 1024
@@ -127,6 +145,7 @@ SCHEMA = "polytope-feature-extraction"
 
 #: Version of that layout.  Bump it when the meaning of a documented key changes.
 SCHEMA_VERSION = 1
+POINT_SCHEMA_VERSION = 2
 
 #: Produced the stream; recorded in every message so a reader can tell where it came from.
 SOURCE = "polytope-mars"
@@ -208,6 +227,8 @@ class TensogramEncoder:
         extra = dict(self._stream_extra())
         extra["mars"] = _plain(dict(header.mars_metadata))
         extra["parameters"] = self._parameter_list(header.parameters)
+        if header.feature_type in ("timeseries", "position", "verticalprofile"):
+            extra["point_inventory"] = _plain(list(getattr(header, "request_inventory", ())))
         return self._message(extra, [])
 
     @staticmethod
@@ -248,13 +269,22 @@ class TensogramEncoder:
         # the trailer counts itself, so that a reader can check it has every message
         extra["n_messages"] = self.n_messages + 1
         extra["parameters"] = self._parameter_list(p for p in self._header.parameters if p.id in self._present)
+        if self._header.feature_type in ("timeseries", "position", "verticalprofile"):
+            extra["point_tag_sets"] = [
+                _plain(sorted(tags, key=lambda tag: tag[0])) for tags in getattr(self._header, "tag_sets", ())
+            ]
         return out + self._message(extra, [])
 
     # -- blocks ------------------------------------------------------------------------------------------
 
     def _coords(self, block) -> Iterator[bytes]:
         yield from self._open(block.group)
-        yield from self._write("latitude", "coordinate", None, None, block.lat)
+        ids = (
+            getattr(block, "tag_ids", None)
+            if self._header.feature_type in ("timeseries", "position", "verticalprofile")
+            else None
+        )
+        yield from self._write("latitude", "coordinate", None, None, block.lat, tag_ids=ids)
         yield from self._write("longitude", "coordinate", None, None, block.lon)
 
     def _values(self, block) -> Iterator[bytes]:
@@ -281,7 +311,7 @@ class TensogramEncoder:
         self._part = 0
         self.n_coverages += 1
 
-    def _write(self, name, role, param, level, values) -> Iterator[bytes]:
+    def _write(self, name, role, param, level, values, *, tag_ids=None) -> Iterator[bytes]:
         """One tensor as objects of at most ``max_fragment_bytes``, closing messages as they fill."""
         values = np.ascontiguousarray(values, dtype=np.float64)
         per_object = max(1, self.max_fragment_bytes // 8)
@@ -297,6 +327,10 @@ class TensogramEncoder:
                 "point_offset": start,
                 "n_values": _plain(piece.size),
             }
+            if tag_ids is not None:
+                if len(tag_ids) != len(values):
+                    raise ValueError("Point tag ids must be parallel to the coordinate tensor")
+                base["point_tag_ids"] = _plain(tag_ids[start:stop].tolist())
             if role == "data":
                 base["description"] = self._description.get(param, "")
                 mars = {"param": param}
@@ -334,7 +368,11 @@ class TensogramEncoder:
         return {
             "source": SOURCE,
             "schema": SCHEMA,
-            "schema_version": SCHEMA_VERSION,
+            "schema_version": (
+                POINT_SCHEMA_VERSION
+                if header.feature_type in ("timeseries", "position", "verticalprofile")
+                else SCHEMA_VERSION
+            ),
             "feature_type": header.feature_type,
             "domain_type": header.domain_type,
             "time_axis": header.time_axis,

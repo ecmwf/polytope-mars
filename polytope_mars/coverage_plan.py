@@ -648,8 +648,8 @@ def plan_class(feature_type: str, domain_type: str, role: str):
 class SpecPlanMixin:
     """Spec variants share physical groups, but never use legacy time formatting.
 
-    Keep metadata insertion order from each encoder's tree walk. Logical point MPS
-    and tag routing are deliberately left to the subsequent contract stages.
+    Keep metadata insertion order from each encoder's tree walk. Point MPS keeps
+    all levels in each physical instant; covjsonkit assembles its logical series.
     """
 
     def __init__(self, info, feature_type, request):
@@ -658,6 +658,7 @@ class SpecPlanMixin:
         self._valid_times = {}
         values = info.values.get("anoffset")
         self._anoffset = anoffset_value(values) if values else None
+        self.multi_points = False
 
     def datetime_z(self, g):
         if self.time_axis == "month":
@@ -689,6 +690,15 @@ class SpecPlanMixin:
             return () if self.collapse() else (self.ref(g),)
         return super().series_key(g)
 
+    def coverage_key(self, g):
+        temporal = {"date", "hdate", "time", "step", "year", "month"}
+        extra = tuple(
+            (a, g.path.get(a)) for a in self.group_axes() if a not in temporal | {"levelist", "param", "number"}
+        )
+        collapsed = isinstance(self, TimeSeriesReforecastPlan) and self.collapse()
+        run = self.time_axis if self.time_axis in ("step", "month") or collapsed else self.ref(g)
+        return (run, self.number(g), extra)
+
     def metadata(self, g):
         m = super().metadata(g)
         if "anoffset" in g.path:
@@ -711,6 +721,10 @@ class SpecPlanMixin:
                 m.pop("step", None)
             elif "Forecast date" in m:
                 m["Forecast date"] = iso_utc(self.ref(g))
+            if g.path.get("class") == "ce" and g.path.get("stream") == "efas":
+                m.pop("date", None)
+        if self.multi_points and g.levels:
+            m.pop("levelist", None)
         return m
 
 
@@ -726,4 +740,8 @@ def make_plan(info: TreeInfo, feature_type: str, domain_type: str, role: str, re
         from .area_series import area_plan
 
         cls = area_plan(cls)
-    return cls(info, feature_type, request)
+    plan = cls(info, feature_type, request)
+    if policy.spec and domain_type == "MultiPointSeries" and not area:
+        plan.multi_points = True
+        plan.split_levels = False
+    return plan

@@ -90,6 +90,8 @@ class FieldGroup:
     coverage_key: tuple | None = None
     series_times: tuple[str, ...] = ()
     time_index: int = 0
+    #: Raw logical point-series identity, independent of display metadata and instant time.
+    series_key: tuple = ()
 
 
 @dataclass(frozen=True)
