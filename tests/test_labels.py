@@ -1177,13 +1177,15 @@ class TestInMemoryPipeline:
         assert coverage["mars:pointLabels"] == labels
         assert len(_mps_requests(covjson)) == 3
         ds = Covjsonkit().decode(covjson).to_xarray()
-        assert dict(ds.sizes) == {"t": 2, "points": 3, "levelist": 2}
+        # #154's legacy default and #148's canonical default use different axis names/order.
+        time_name = "t" if "t" in ds.dims else "step"
+        assert dict(ds.sizes) == {time_name: 2, "points": 3, "levelist": 2}
         assert ds.levelist.values.tolist() == [500, 850]
         assert ds.label.values.tolist() == labels
         expected = [
             [[lon + 1000 * step + 100000 * level for level in range(2)] for _, lon in points] for step in range(2)
         ]
-        np.testing.assert_allclose(ds["2t"].values, expected)
+        np.testing.assert_allclose(ds["2t"].transpose(time_name, "points", "levelist").values, expected)
 
 
 # -- Label output of every labelled feature (in-memory pipeline) --
