@@ -200,6 +200,12 @@ class TestBboxLonIntervals:
             (170, 190, [(170, 190)]),  # antimeridian inside [0,360), W < E
             (359.9, 0.1, [(-0.1, 0.1)]),  # wrapped prime-meridian crossing
             (179.9, -179.9, [(179.9, 180), (-180, -179.9)]),  # antimeridian split
+            (350, -10, [(-10, -10)]),  # same longitude, W > E -> zero-width
+            (370, 10, [(10, 10)]),  # same longitude, W > E -> zero-width
+            (180, -180, [(-180, -180)]),  # same longitude, W > E -> zero-width
+            (-10, 350, [(-10, 350)]),  # W <= E full circle, unchanged
+            (170, -170, [(170, 180), (-180, -170)]),  # antimeridian split, unchanged
+            (-5, 5, [(-5, 5)]),  # ordinary signed crossing of 0, unchanged
         ],
     )
     def test_intervals(self, west, east, expected):
@@ -208,6 +214,65 @@ class TestBboxLonIntervals:
         for got, exp in zip(result, expected):
             assert got[0] == pytest.approx(exp[0])
             assert got[1] == pytest.approx(exp[1])
+
+
+class TestSameLongitudeDifferentlyWritten:
+    """west > east numerically but both edges normalise to the same longitude:
+    a zero-width box (the "equal" rule wins), not the whole globe."""
+
+    @pytest.mark.parametrize("west, east, lon", [(350, -10, -10), (370, 10, 10), (180, -180, -180)])
+    def test_zero_width_single_box(self, west, east, lon):
+        boxes, _ = _boxes(_bbox([[-1, west], [1, east]]))
+        assert len(boxes) == 1
+        w, e = _lon(boxes[0], ["latitude", "longitude"])
+        assert w == pytest.approx(lon)
+        assert e == pytest.approx(lon)
+
+    @pytest.mark.parametrize("west, east", [(350, -10), (370, 10), (180, -180)])
+    def test_zero_width_area_is_zero(self, west, east):
+        assert get_boundingbox_area([[-1, west], [1, east]]) == pytest.approx(0)
+
+    @pytest.mark.parametrize("west, east", [(350.1, -9.9), (370.1, 10.1), (180.5, -179.5), (359.7, -0.3)])
+    def test_float_spellings_of_same_longitude_are_zero_width(self, west, east):
+        # Normalising these leaves w'/e' differing by a few ulps; they must still
+        # be recognised as the same longitude (regression: used to select the
+        # whole globe).
+        intervals = bbox_lon_intervals(west, east)
+        assert len(intervals) == 1
+        assert intervals[0][0] == intervals[0][1]
+        assert intervals[0][0] == pytest.approx(normalise_lon(west))
+        boxes, _ = _boxes(_bbox([[-1, west], [1, east]]))
+        assert len(boxes) == 1
+        lo, hi = _lon(boxes[0], ["latitude", "longitude"])
+        assert lo == hi
+        assert get_boundingbox_area([[-1, west], [1, east]]) == pytest.approx(0)
+
+    def test_near_miss_is_not_zero_width(self):
+        # 350.1 -> -9.9 and -9.8 differ by 0.1 degrees: a real crossing box.
+        intervals = bbox_lon_intervals(350.1, -9.8)
+        assert len(intervals) == 1
+        assert intervals[0] == pytest.approx((-9.9, -9.8))
+        area = get_boundingbox_area([[-1, 350.1], [1, -9.8]])
+        reference = get_boundingbox_area([[-1, 0.0], [1, 0.1]])
+        assert area == pytest.approx(reference, rel=1e-3)
+        assert 0 < area < 1e5
+
+    @pytest.mark.parametrize("west, east", [(10, 370), (-10, 350), (0, 360)])
+    def test_full_circle_unchanged(self, west, east):
+        boxes, _ = _boxes(_bbox([[-1, west], [1, east]]))
+        assert len(boxes) == 1
+        assert _lon(boxes[0], ["latitude", "longitude"]) == (west, east)
+        assert get_boundingbox_area([[-1, west], [1, east]]) > 1e6
+
+    @pytest.mark.parametrize(
+        "west, east, nboxes",
+        [(10, 10, 1), (170, -170, 2), (170, 190, 1), (-5, 5, 1), (359.9, 0.1, 1)],
+    )
+    def test_other_cases_keep_shape_count_and_nonzero_area(self, west, east, nboxes):
+        boxes, _ = _boxes(_bbox([[-1, west], [1, east]]))
+        assert len(boxes) == nboxes
+        if west != east:
+            assert get_boundingbox_area([[-1, west], [1, east]]) > 0
 
 
 class TestBoundingBoxArea:
@@ -236,6 +301,52 @@ class TestBoundingBoxArea:
         # Ordinary W < E box area is a positive, finite value.
         area = get_boundingbox_area([[0, 10], [10, 20]])
         assert area > 0
+
+
+class TestAreaRespectsAxesOrder:
+    """The area computed at construction must map points by axis name, so a
+    reordered axes list gives the same (finite) area as the lat/lon form."""
+
+    @pytest.mark.parametrize(
+        "lat_lon_points",
+        [
+            [[-1, 179.9], [1, -179.9]],  # antimeridian crossing
+            [[-1, 359.9], [1, 0.1]],  # prime meridian, wrapped
+            [[0, 10], [10, 20]],  # ordinary
+        ],
+    )
+    def test_lonlat_axes_matches_latlon(self, lat_lon_points):
+        expected = _bbox(lat_lon_points).area_bb
+        swapped = [[p[1], p[0]] for p in lat_lon_points]
+        got = _bbox(swapped, axes=["longitude", "latitude"]).area_bb
+        assert got == pytest.approx(expected)
+        assert got == got and got < float("inf")  # finite, not NaN
+
+    @pytest.mark.parametrize(
+        "axes",
+        [
+            ["latitude", "longitude", "levelist"],
+            ["levelist", "latitude", "longitude"],
+            ["longitude", "latitude", "levelist"],
+            ["levelist", "longitude", "latitude"],
+        ],
+    )
+    def test_three_axes_orders_match_latlon(self, axes):
+        lat_lon = [[-1, 179.9], [1, -179.9]]
+        expected = _bbox(lat_lon).area_bb
+        values = {"latitude": (-1, 1), "longitude": (179.9, -179.9), "levelist": (1000, 500)}
+        points = [[values[a][0] for a in axes], [values[a][1] for a in axes]]
+        got = _bbox(points, axes=axes).area_bb
+        assert got == pytest.approx(expected)
+        assert got == got and got > 0
+
+    def test_area_matches_geometry_for_reordered_axes(self):
+        # Shapes and area agree: the antimeridian box splits into two boxes and
+        # the area is that of the 0.2-degree-wide strip, not the whole globe.
+        bbox = _bbox([[179.9, -1], [-179.9, 1]], axes=["longitude", "latitude"])
+        boxes, _ = _boxes(bbox)
+        assert len(boxes) == 2
+        assert bbox.area_bb < 1e5
 
 
 class TestBoundingBoxValidation:

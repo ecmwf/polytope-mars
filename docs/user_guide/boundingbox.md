@@ -114,6 +114,13 @@ land exactly on that meridian are returned). To request a full wrap-around,
 specify the east edge as the west edge plus 360, e.g. `[[0, 10], [1, 370]]` (or
 `[[0, 0], [1, 360]]`).
 
+The same applies when the west edge is numerically greater than the east edge
+but both are the same longitude written in different conventions, e.g.
+`[[0, 350], [1, -10]]`, `[[0, 370], [1, 10]]` or `[[0, 180], [1, -180]]`: this is
+also a zero-width box on that single meridian (and has zero area), not the whole
+globe. A full circle is only requested with the east edge equal to the west edge
+plus 360 (e.g. `[[0, -10], [1, 350]]`).
+
 Latitude must satisfy `south <= north` and lie within `[-90, 90]`; otherwise
 the request is rejected.
 

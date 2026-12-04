@@ -32,6 +32,10 @@ def normalise_lon(lon):
     return ((lon + 180) % 360) - 180
 
 
+# Tolerance (degrees) under which two longitudes are treated as the same meridian.
+_SAME_LON_TOL = 1e-9
+
+
 def bbox_lon_intervals(west, east):
     """
     Longitude interval(s) selected by a bounding box with the given west/east
@@ -45,9 +49,15 @@ def bbox_lon_intervals(west, east):
                                  full sweep such as west=10, east=370)
       * west > east, w' < e'  -> single interval ``[w', e']`` (signed-normalised
                                  meridian crossing)
-      * west > east, w' >= e' -> two intervals split at +/-180 (antimeridian)
+      * west > east, w' == e' -> (to within ``_SAME_LON_TOL``) single zero-width interval ``[w', w']``: the two
+                                 edges are the same longitude written
+                                 differently (e.g. 350 and -10, 370 and 10,
+                                 180 and -180), so the "equal" rule applies and
+                                 this is NOT a full circle
+      * west > east, w' > e'  -> two intervals split at +/-180 (antimeridian)
 
-    where ``w'``/``e'`` are the signed-normalised longitudes.
+    where ``w'``/``e'`` are the signed-normalised longitudes. A full circle is
+    only requested as ``east = west + 360`` (the ``west <= east`` case).
 
     :param west: West edge longitude in degrees (any convention).
     :param east: East edge longitude in degrees (any convention).
@@ -56,6 +66,19 @@ def bbox_lon_intervals(west, east):
     if west <= east:
         return [(west, east)]
     w_signed = normalise_lon(west)
+    # Same longitude written differently? Test this on the raw difference BEFORE
+    # comparing the normalised values: normalising two spellings of one longitude
+    # (e.g. 350.1 and -9.9) can leave them differing by a few ulps, so exact
+    # equality (or ordering) of w'/e' is unreliable. The raw difference is
+    # congruent to 0 mod 360, and floating-point rounding can land it just above
+    # or just below a multiple of 360, so check both sides. 1e-9 degrees (~0.1 mm
+    # on the ground) is far above float64 rounding error for longitudes of
+    # magnitude up to ~1e5 (~1e-11) yet far below any meaningful box width.
+    diff = (west - east) % 360
+    if math.isclose(diff, 0, rel_tol=0, abs_tol=_SAME_LON_TOL) or math.isclose(
+        diff, 360, rel_tol=0, abs_tol=_SAME_LON_TOL
+    ):
+        return [(w_signed, w_signed)]
     e_signed = normalise_lon(east)
     if w_signed < e_signed:
         return [(w_signed, e_signed)]

@@ -25,22 +25,39 @@ class BoundingBox(Feature):
 
         assert len(feature_config) == 0, f"Unexpected keys in config: {feature_config.keys()}"
 
-        self.area_bb = get_boundingbox_area(self.points)
+        self.area_bb = self._area()
         logging.info(f"Area of bounding box: {self.area_bb} km\u00b2")
+
+    def _area(self):
+        # get_boundingbox_area() expects [[south, west], [north, east]], so map
+        # the points into (latitude, longitude) by axis name, exactly as
+        # get_shapes() maps corners by axis name (any extra axis such as
+        # levelist is ignored for the area). If the axes lack latitude or
+        # longitude the area cannot be computed here; parse() rejects that
+        # request with a clear message.
+        if "latitude" not in self.axes or "longitude" not in self.axes:
+            return 0.0
+        lat_idx = self.axes.index("latitude")
+        lon_idx = self.axes.index("longitude")
+        return get_boundingbox_area([[p[lat_idx], p[lon_idx]] for p in self.points])
 
     def get_shapes(self):
         # Bounding box is a Union of one or more axis-aligned Boxes.
         # The longitude axis is cyclic ([0, 360)); a single Box collapses to an
         # axis-aligned interval [min(lon), max(lon)] and loses sweep direction.
         # We therefore normalise/split lazily, only when the west edge is
-        # numerically greater than the east edge (see bbox_convention.md):
+        # numerically greater than the east edge (see docs/user_guide/boundingbox.md):
         #   * W <= E           -> pass through untouched, single Box. This
         #                         includes W == E (a zero-width box on a single
         #                         longitude) and an explicit full sweep such as
         #                         west=10, east=370 (west=10, east=10+360).
         #   * W > E, W' < E'   -> normalise to signed lons, single Box
+        #   * W > E, W' == E'  -> same longitude written differently (e.g.
+        #                         350/-10, 370/10, 180/-180): zero-width single
+        #                         Box, NOT a full circle (the "equal" rule wins)
         #   * W > E, W' > E'   -> antimeridian crossing, Union of two Boxes
-        # where W'/E' are the signed-normalised longitudes. This is agnostic to
+        # where W'/E' are the signed-normalised longitudes. A full circle is
+        # only requested as E = W + 360. This is agnostic to
         # the number of axes (2D lat/lon or 3D lat/lon/levelist): the split only
         # touches the longitude component, everything else rides along unchanged.
         # Preserve the exact shape ordering the previous implementation used so
