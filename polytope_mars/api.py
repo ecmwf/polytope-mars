@@ -229,6 +229,11 @@ class PolytopeMars:
         extra = {}
         if probe is TimeSeriesReforecastPlan and request.get("stream") == "efas":
             extra["pointseries_order"] = "series_major"
+        inventory = ()
+        if feature_type in ("timeseries", "position", "verticalprofile", "polygon"):
+            units = feature.shape if feature_type == "polygon" else feature.points
+            labels = feature.labels if feature.labels is not None else [None] * len(units)
+            inventory = tuple(enumerate(labels))
         return RequestHeader(
             feature_type=feature_type,
             domain_type=domain_type,
@@ -237,6 +242,7 @@ class PolytopeMars:
             mars_metadata=mars_metadata,
             referencing_coordinates=referencing_coordinates(domain_type, feature_type, role),
             extra=extra,
+            request_inventory=inventory,
         )
 
     def _check_points_per_field(self, request, feature):

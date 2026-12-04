@@ -128,20 +128,14 @@ def slice_request(api, preq):
     datacube = api.datacube
     datacube.check_branching_axes(preq)
     api.switch_polytope_dim(preq)
+    datacube.nearest_search = {}
     for polytope in preq.polytopes():
         if polytope.method == "nearest":
-            k = polytope.k
-            key = tuple(polytope.axes())
-            if polytope.is_flat:
-                if datacube.nearest_search.get(key, None) is None:
-                    datacube.nearest_search[key] = (polytope.values, k)
-                else:
-                    datacube.nearest_search[key][0].append(polytope.values[0])
-            else:
-                if datacube.nearest_search.get(key, None) is None:
-                    datacube.nearest_search[key] = (polytope.points, k)
-                else:
-                    datacube.nearest_search[key][0].append(polytope.points[0])
+            # Match Polytope.retrieve: nearest-point retagging needs each query's identity.
+            query_points = polytope.values if polytope.is_flat else polytope.points
+            points, _, tags = datacube.nearest_search.setdefault(tuple(polytope.axes()), ([], polytope.k, []))
+            points.extend(list(point) for point in query_points)
+            tags.extend([polytope.tag] * len(query_points))
     return api.slice(datacube, preq.polytopes())
 
 
@@ -262,6 +256,9 @@ class BlockExtractor:
         self.counters = _Counters()
         #: gribjump index ranges per spatial sub-tree, counted once per node
         self.ranges = spatial_node.RangeCounts()
+        #: Request-local compact tag interning; cache holds nodes to prevent id reuse.
+        self._tag_lookup = {}
+        self._tag_cache = {}
 
     # -- datacube --------------------------------------------------------------------------------------
 
@@ -459,6 +456,10 @@ class BlockExtractor:
             prepared = datacube.prepare(tree, self.pm.log_context, **kwargs)
         finally:
             self.pm._add_timing("prepare_ms", time.perf_counter() - t0)
+        if self.header.request_inventory:
+            info = analyse_tree(prepared)
+            for node in spatial_nodes(info, range(len(info.branches))):
+                self._node_tag_ids(node)
         self._check_tree_bytes(prepared)
         return prepared
 
@@ -469,7 +470,11 @@ class BlockExtractor:
         branching axes it can read off the request; this is the exact figure, and the backstop for the
         shapes the estimate cannot see (an uncompressed union leaf, an ``ALL`` axis).
         """
-        n_spatial, n_points, n_bytes = spatial_node.tree_summary(tree)
+        n_spatial, n_points, n_bytes = spatial_node.tree_summary(
+            tree,
+            tag_arrays=[ids for _, ids in self._tag_cache.values()],
+            tag_sets=self.header.tag_sets,
+        )
         self.pm.timings["tree_bytes"] = n_bytes
         limit = tree_byte_limit(self.conf.limits)
         if limit is None or n_bytes <= limit:
@@ -511,6 +516,32 @@ class BlockExtractor:
             n_points=n_points,
             mars_metadata=g.mars_metadata,
         )
+
+    def _node_tag_ids(self, node):
+        cached = self._tag_cache.get(id(node))
+        if cached is not None:
+            return cached[1]
+        table, ids = spatial_node.point_tags(node)
+        remap = []
+        for tags in table:
+            if tags not in self._tag_lookup:
+                self._tag_lookup[tags] = len(self.header.tag_sets)
+                self.header.tag_sets.append(tags)
+            remap.append(self._tag_lookup[tags])
+        if len(table) == 1:
+            ids = np.broadcast_to(np.asarray(remap, dtype=np.int32), ids.shape)
+        elif remap != list(range(len(table))):
+            ids = np.asarray(remap, dtype=np.int32)[ids]
+        self._tag_cache[id(node)] = (node, ids)
+        return ids
+
+    def _group_tag_ids(self, info, branches):
+        if not self.header.request_inventory:
+            return None
+        parts = [self._node_tag_ids(node) for node in spatial_nodes(info, branches)]
+        if not parts:
+            return np.empty(0, dtype=np.int32)
+        return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
     def _group_specs(self, info, plan, groups, sizing: UnitSizing) -> list:
         """One :class:`~polytope_mars.tree_units.GroupSpec` per planned group, in emission order.
@@ -732,7 +763,7 @@ class BlockExtractor:
             raise RuntimeError(f"Group {g.select}: {len(lat)} coordinates for {n_points} points")
         fg = self._field_group(plan, g, index, params, n_points)
         logger.debug("%s: group %d %s: %d points, %d params", self.pm.id, index, g.select, n_points, len(params))
-        yield CoordsBlock(fg, lat, lon)
+        yield CoordsBlock(fg, lat, lon, self._group_tag_ids(info, g.branches))
         for p in params:
             for lev in levels:
                 vals = fields.pop(key(p, lev), None)
@@ -784,7 +815,7 @@ class BlockExtractor:
                     logger.debug(
                         "%s: group %d %s: %d points, one field per call", self.pm.id, index, g.select, n_points
                     )
-                    yield CoordsBlock(fg, lat, lon)
+                    yield CoordsBlock(fg, lat, lon, self._group_tag_ids(info, g.branches))
                 if not p_has_data:
                     p_has_data = True
                     for missing in leading_missing:
