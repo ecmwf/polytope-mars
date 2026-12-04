@@ -36,7 +36,7 @@ default), `encoders.tensogram` configures `"format": "tensogram"` (`polytope_mar
 | `param_db` | string | `"ecmwf"` | name | The parameter database that parameter ids, short names, long names and units are read from (covjsonkit's `data/<param_db>/`). `"ecmwf"` and `"dwd"` exist. An unknown name raises `Invalid param_db name` or `Unknown param_db`. | When serving DWD data. Note that `param_db` is also used to resolve parameter names for every format, not only CovJSON. |
 | `layout` | `"legacy"` or `"spec"` | `"spec"` | policy | Full CovJSON compatibility switch, applied once to both coverage planning and serialization. `spec` uses longitude-first tuples, x/y/(z) axes, split reference systems, scalar ranges and valid UTC times (reference + step − anoffset for classes ce/ef/gf). Non-EFAS hindcasts use hdate + time as their run reference. `legacy` preserves the previous streaming bytes, including its time/metadata and grouping rules. Never a request key. | Use `legacy` only while migrating clients. It is planned for retirement after one release; the precise retirement release remains to be confirmed. Tensogram planning and output are unaffected. |
 | `max_fragment_bytes` | integer, > 0 | `8388608` (8 MiB, covjsonkit's `DEFAULT_MAX_FRAGMENT_BYTES`) | bytes | Upper bound on the size of the **array text** (coordinates and values) of each piece the CovJSON encoder yields for a block of a *streamed* domain (`MultiPoint`, and `Trajectory` over `hdate`); a piece always holds at least one point. Also the `fragment_bytes` term of the memory sizing: the planner reserves **twice** this value out of `limits.memory_budget_bytes`. | Lower it to bound the encoder's array text more tightly (it buys the planner back room for larger extraction units); raise it for fewer, larger pieces. Rarely needed. |
-| `max_point_buffer_bytes` | integer, > 0 | `33554432` (32 MiB) | modeled bytes | Cap on the conservative retained-array/output model for spec point `PointSeries`, `VerticalProfile` and point `MultiPointSeries`. Includes coordinate/tag/index state, per-request coverage scaffolding, retained values and output Python/JSON expansion. Requests exceeding it are refused before first output. Legacy is not capped by this setting. | Raise only after measuring representative point requests. The whole-tree extraction allocation happens before this check and is **not** budget-bounded by it; this is not an RSS limit. |
+| `max_point_buffer_bytes` | integer, > 0, or `null` | `null` (no limit) | modeled bytes | Optional operator safeguard on the conservative retained-array/output model for spec point `PointSeries`, `VerticalProfile` and point `MultiPointSeries`. Includes coordinate/tag/index state, per-request coverage scaffolding, retained values and output Python/JSON expansion. With an explicit limit, requests exceeding it are refused before first output. Unset/`null` preserves uncapped collection buffering, as in legacy mode. | Set only after measuring representative requests, including realistic ensemble sizes. The whole-tree extraction allocation happens before this check and is **not** budget-bounded by it; this is not an RSS limit. |
 
 Spec point timeseries automatically use MultiPointSeries for more than one **requested identity**, even
 when queries snap to one cell. Levels are point-major within one coverage per member/run. Coverage-level
@@ -44,9 +44,11 @@ when queries snap to one cell. Levels are point-major within one coverage per me
 Single-point series, position and vertical profiles expand point tags in request order and retain null cells.
 The remaining polygon/area MultiPointSeries migration is staged separately (oracle v3).
 
-The point buffer model is reported as `timings.point_buffer_estimated_bytes_max`; arrays are released on
-completion/failure/consumer abandonment. No disk spill is currently used: oversize point buffers are refused.
-The `limits.memory_budget_bytes` area-unit budget is unchanged and is not a whole-request point budget.
+The point buffer model is reported as `timings.point_buffer_estimated_bytes_max` even with no limit; arrays
+are released on completion/failure/consumer abandonment. No disk spill is currently used. Only an explicit
+operator limit enables refusal. The `limits.memory_budget_bytes` area-unit budget is unchanged and is not
+a whole-request point budget. Incrementally flushing each completed point coverage, rather than holding
+all coverages until `end()`, is the follow-up needed to bound point encoder memory.
 
 What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py` module docstring):
 

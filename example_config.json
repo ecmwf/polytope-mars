@@ -101,7 +101,7 @@
             "param_db": "ecmwf",
             "layout": "spec",
             "max_fragment_bytes": 8388608,
-            "max_point_buffer_bytes": 33554432
+            "max_point_buffer_bytes": null
         },
         "tensogram": {
             "max_fragment_bytes": 8388608,

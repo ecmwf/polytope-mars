@@ -19,8 +19,8 @@ class CovjsonEncoderConfig(ConfigModel):
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024
-    #: conservative retained-array/output model cap for spec point coverages (not the caller's whole-tree get)
-    max_point_buffer_bytes: int = Field(default=32 * 1024 * 1024, strict=True, gt=0)
+    #: optional operator safeguard for the spec point buffer model; None preserves uncapped behavior
+    max_point_buffer_bytes: Optional[int] = Field(default=None, strict=True, gt=0)
 
     @field_validator("max_fragment_bytes", mode="before")
     @classmethod

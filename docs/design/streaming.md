@@ -52,11 +52,13 @@ point-major levels, per-request mappings and typed labels. PointSeries/position/
 expand in requested order, including duplicates and null cells. Longitude remains compressed; the
 shared tag reader and nearest-query retagging preserve exact request membership.
 
-Spec point buffering has a conservative configurable 32 MiB retained-array/output model cap, refusal
-before first output, high-water timing metadata and explicit cleanup on failure/abandonment. This
-does not make the producer's earlier whole-tree get budget-bounded. No spill files are needed for
-the measured point workloads. Tensogram adds minimal point schema-2 identity metadata while retaining
-field-major grouping; area and trajectory messages retain schema 1.
+Spec point buffering is uncapped by default, like legacy collection buffering. Operators may set
+`max_point_buffer_bytes` as a positive modeled-byte safeguard; unset/null disables refusal while
+retaining the high-water estimate and cleanup on failure/abandonment. This does not make the producer's
+earlier whole-tree get budget-bounded. Incrementally flushing each completed point coverage instead
+of holding all coverages until `end()` is the follow-up needed to bound point encoder memory.
+Tensogram adds minimal point schema-2 identity metadata while retaining field-major grouping; area
+and trajectory messages retain schema 1.
 
 Final v2 golden bytes are imported from the non-streaming oracle. All point cases match; only two
 new polygon cases remain strict `§10 area MPS (oracle v3)` xfails. Existing area output is unchanged.

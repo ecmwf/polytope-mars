@@ -92,3 +92,15 @@ def test_tensogram_reconstructs_duplicate_label_and_null_series(name, limit):
     for i, composite in enumerate(oracle["mars:pointCompositeIndices"]):
         np.testing.assert_allclose(series[i], expected[:, composite], equal_nan=True)
     assert len(groups) == len(oracle["domain"]["axes"]["t"]["values"])
+
+
+@pytest.mark.parametrize("setting", [{}, {"max_point_buffer_bytes": None}])
+def test_default_or_null_limit_preserves_uncapped_point_behavior(setting):
+    config = CovjsonEncoderConfig.model_validate(setting)
+    assert config.max_point_buffer_bytes is None
+    case = load_case(GOLDEN / "cases/spec_mps_levels_members.yaml")
+    pm, request = make_polytope_mars(case, config_update={"encoders": {"covjson": {"layout": "spec", **setting}}})
+    ext = pm._prepare_extraction(request)
+    assert ext.encoder.max_point_buffer_bytes is None
+    assert b"".join(ext.stream(0)) == (GOLDEN / "expected_spec/spec_mps_levels_members.covjson").read_bytes()
+    assert pm.timings["point_buffer_estimated_bytes_max"] > 0
