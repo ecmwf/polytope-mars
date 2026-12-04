@@ -2,7 +2,7 @@ from typing import Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -14,6 +14,24 @@ class DatacubeConfig(ConfigModel):
 class CovjsonEncoderConfig(ConfigModel):
     #: name of the parameter database (``covjsonkit/data/<param_db>``)
     param_db: str = "ecmwf"
+    #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
+    #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
+    max_fragment_bytes: int = 8 * 1024 * 1024
+
+    @field_validator("max_fragment_bytes", mode="before")
+    @classmethod
+    def _no_bool_fragment_bytes(cls, value):
+        # pydantic would read True as 1
+        if isinstance(value, bool):
+            raise ValueError(f"encoders.covjson.max_fragment_bytes must be a positive number of bytes, got {value!r}")
+        return value
+
+    @field_validator("max_fragment_bytes")
+    @classmethod
+    def _check_max_fragment_bytes(cls, value):
+        if value <= 0:
+            raise ValueError(f"encoders.covjson.max_fragment_bytes must be a positive number of bytes, got {value!r}")
+        return value
 
 
 class TensogramEncoderConfig(ConfigModel):
@@ -58,7 +76,7 @@ class LimitsConfig(ConfigModel):
     (``max_points_per_field`` is the explicit, pre-slicing form of that refusal).
 
     ``bytes_per_value`` and ``bytes_per_range`` are measured
-    (MEASUREMENTS.md, ``python tools/measure_memory.py calibrate``); only
+    (docs/design/measurements.md, ``python tools/measure_memory.py calibrate``); only
     ``memory_budget_bytes`` has to be set per deployment.
     """
 
@@ -81,7 +99,7 @@ class LimitsConfig(ConfigModel):
     #: measured bytes per point one spatial sub-tree of the request tree costs, the constant
     #: ``max_tree_bytes`` is estimated with: 24 B/point of spatial-node arrays after ``prepare``
     #: (``coordinates`` 16 B + ``indexes`` 8 B) plus the row leaves the slicer builds before the fold
-    #: (9-16 B/point measured, MEASUREMENTS.md)
+    #: (9-16 B/point measured, docs/design/measurements.md)
     bytes_per_point_tree: int = 40
     #: multiplier on the estimated gribjump buffer of a unit
     safety_factor: float = 1.5
