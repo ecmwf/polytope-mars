@@ -27,7 +27,7 @@ class TestFeatureFactory:
             "step": "0h30m",
             "feature": {
                 "type": "boundingbox",
-                "points": [[53.55, 356.0], [52.0, 358.0]],
+                "points": [[52.0, 356.0], [53.55, 358.0]],
             },
         }
 

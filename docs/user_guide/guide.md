@@ -16,3 +16,9 @@ Follow the links below to see how to request different types of features.
 - [Circle](circle.md)
 - [Position](position.md)
 - [Shapefile](shapefile.md)
+
+## Streaming and Configuration
+
+- [Streaming: how a request is extracted and encoded, `format`, errors and output changes](streaming.md)
+- [Configuration reference: `encoders.*` and `limits.*`](configuration.md)
+- [Developer guide to the streaming pipeline](../design/streaming.md)

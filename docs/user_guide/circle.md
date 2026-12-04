@@ -58,8 +58,10 @@ corresponds to a `[latitude, longitude]`, e.g. `[[0, 0]]`.
 `radius` is the radius of the circle in degrees. Points on the underlying grid
 that fall within this radius of the `center` are returned.
 
-The circle feature is constrained by the `max_area` in the config; a circle
-whose area exceeds this value is rejected.
+The size of a circle is bounded by the `limits` of the config (for example
+`limits.max_points_per_field` and `limits.memory_budget_bytes`); a request that
+exceeds them is rejected. See the
+[configuration reference](configuration.md#limits).
 
 ## Optional Fields
 

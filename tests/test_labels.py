@@ -642,7 +642,9 @@ class TestLabelsIntegration:
 # Polytope stamps a tag on a tree node, not on a value. A compressed longitude node holds several
 # cells, so the cells of different requested points could end up sharing one combined tag set and
 # labels could not be assigned per cell. Point features therefore drop "longitude" from the
-# compressed axes (Feature.uncompressed_axes, applied in PolytopeMars.retrieve_data).
+# compressed axes (Feature.uncompressed_axes). The in-memory pipeline tests below apply that rule themselves; the
+# streaming extraction does not read tags yet and leaves the compressed axes as configured (see
+# TestLongitudeCompressionGuard).
 
 _COMMON_REQUEST = {
     "class": "od",
@@ -711,29 +713,41 @@ def _guard_request(feature_name, labelled=True):
 
 
 class _StopRetrieve(Exception):
-    """Raised by the fake Polytope to end ``extract`` right after the Polytope options were built."""
+    """Raised by the fake Polytope to end the extraction right after the Polytope options were built."""
 
 
 def _options_given_to_polytope(monkeypatch, cf, request):
-    """Run ``PolytopeMars.extract`` with Polytope/GribJump stubbed; return the options Polytope was built with."""
+    """Run ``PolytopeMars.extract`` with Polytope stubbed; return the options Polytope was built with.
+
+    The streaming extraction builds its ``Polytope`` in ``BlockExtractor._slice`` from
+    ``polytope_feature.polytope``; no GribJump/FDB is needed because the datacube handle comes from the factory
+    and the fake Polytope stops the extraction before it is used.
+    """
+    import polytope_feature.polytope as polytope_module
+
     captured = {}
 
     class FakePolytope:
         def __init__(self, datacube, options, context=None):
             captured["options"] = options
-
-        def retrieve(self, preq):
             raise _StopRetrieve
 
-    monkeypatch.setattr(pm_api, "Polytope", FakePolytope)
-    monkeypatch.setattr(pm_api, "gj", SimpleNamespace(GribJump=lambda: object()))
+    monkeypatch.setattr(polytope_module, "Polytope", FakePolytope)
     with pytest.raises(_StopRetrieve):
-        PolytopeMars(cf).extract(request)
+        PolytopeMars(cf, datacube_factory=lambda: object()).extract(request)
     return captured["options"]
 
 
 class TestLongitudeCompressionGuard:
-    """Point features must not compress longitude; no FDB needed (Polytope is stubbed)."""
+    """Compressed axes handed to Polytope by the streaming extraction; no FDB needed (Polytope is stubbed).
+
+    On the pre-streaming path (``PolytopeMars.retrieve_data``) point features removed "longitude" from the
+    compressed axes, so that the tag of each labelled point stayed on its own longitude node
+    (``Feature.uncompressed_axes``). The streaming extraction does not read per-point tags yet (labels are
+    validated and tagged, but have no effect on the output), so it does not apply that setting: it gives
+    Polytope the configured ``compressed_axes_config`` unchanged for every feature, labelled or not. These tests
+    pin that, and that the features still declare the hook for when streaming reads labels.
+    """
 
     @pytest.fixture
     def cf(self):
@@ -741,29 +755,25 @@ class TestLongitudeCompressionGuard:
         validation.setup_method()
         return validation.cf
 
-    @pytest.mark.parametrize("feature_name", ["timeseries", "position", "verticalprofile"])
+    @pytest.mark.parametrize("feature_name", ["timeseries", "position", "verticalprofile", "polygon", "boundingbox"])
     @pytest.mark.parametrize("labelled", [True, False])
-    def test_point_features_drop_longitude_from_compressed_axes(self, monkeypatch, cf, feature_name, labelled):
+    def test_streaming_keeps_configured_compressed_axes(self, monkeypatch, cf, feature_name, labelled):
         configured = list(cf["options"]["compressed_axes_config"])
         assert "longitude" in configured  # the shared config does compress longitude
 
         options = _options_given_to_polytope(monkeypatch, cf, _guard_request(feature_name, labelled))
 
-        assert "longitude" not in options["compressed_axes_config"]
-        # Only longitude is removed, every other compressed axis (incl. latitude) is kept
-        assert options["compressed_axes_config"] == [a for a in configured if a != "longitude"]
-
-    @pytest.mark.parametrize("feature_name", ["polygon", "boundingbox"])
-    def test_area_features_keep_longitude_compressed(self, monkeypatch, cf, feature_name):
-        configured = list(cf["options"]["compressed_axes_config"])
-        options = _options_given_to_polytope(monkeypatch, cf, _guard_request(feature_name))
         assert options["compressed_axes_config"] == configured
 
     def test_shared_config_is_not_modified(self, monkeypatch, cf):
-        """The per-request copy is changed, never the configuration shared between requests."""
-        pm = PolytopeMars(cf)
-        monkeypatch.setattr(pm_api, "Polytope", lambda **kw: SimpleNamespace(retrieve=_raise_stop))
-        monkeypatch.setattr(pm_api, "gj", SimpleNamespace(GribJump=lambda: object()))
+        pm = PolytopeMars(cf, datacube_factory=lambda: object())
+        import polytope_feature.polytope as polytope_module
+
+        class FakePolytope:
+            def __init__(self, datacube, options, context=None):
+                raise _StopRetrieve
+
+        monkeypatch.setattr(polytope_module, "Polytope", FakePolytope)
         for _ in range(2):  # a second request must see the same, unmodified config
             with pytest.raises(_StopRetrieve):
                 pm.extract(_guard_request("timeseries"))
@@ -780,10 +790,6 @@ class TestLongitudeCompressionGuard:
         pm = PolytopeMars(cf)
         feature_config = _guard_request(feature_name)["feature"]
         assert pm._feature_factory(feature_name, feature_config, pm.conf).uncompressed_axes() == []
-
-
-def _raise_stop(preq):
-    raise _StopRetrieve
 
 
 # -- In-memory polytope pipeline (no FDB) --
@@ -942,7 +948,8 @@ class TestInMemoryPipeline:
 
     def _run(self, validation, points, labels, nearest):
         feature = self._feature(validation, points, labels)
-        # Same rule as PolytopeMars.retrieve_data: the feature decides which axes stay uncompressed
+        # The rule labels need (the pre-streaming PolytopeMars.retrieve_data applied it):
+        # the feature decides which axes stay uncompressed
         compressed = [a for a in ["step", "latitude", "longitude"] if a not in feature.uncompressed_axes()]
         tree = _in_memory_tree(feature, compressed, nearest)
         return tree, _encode_in_memory_tree(tree)
@@ -1258,7 +1265,7 @@ class TestPolygonLabels:
     def _polygon(shape, labels=None):
         from polytope_mars.features.polygon import Polygons
 
-        config = SimpleNamespace(polygonrules=SimpleNamespace(max_area=10**12, max_points=100000))
+        config = SimpleNamespace(limits=SimpleNamespace(max_polygon_points=100000))
         feature_config = {"type": "polygon", "shape": shape}
         if labels is not None:
             feature_config["labels"] = labels
