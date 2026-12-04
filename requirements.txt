@@ -1,5 +1,8 @@
-polytope-python>=2.1.18
-covjsonkit>=0.2.23
+# polytope-python 2.1.23 and covjsonkit 0.2.29 are the first releases with polytope PR #565
+# (prepare, get_iter, prune(select=), BulkMergedTensorIndexNode) and covjsonkit PR #140
+# (covjsonkit.stream.CovjsonStreamEncoder), which the streaming extraction needs.
+polytope-python>=2.1.23
+covjsonkit>=0.2.29
 xarray
 shapely
 geopandas
