@@ -53,6 +53,14 @@ class RequestHeader:
     referencing_coordinates: tuple[str, ...]
     #: encoder-specific knobs (e.g. legacy variant selection); see ``polytope_mars.extract``
     extra: dict = field(default_factory=dict)
+    #: resolved once by the API; absent on historical block producers
+    output_policy: Any = None
+    #: actual vertical-axis presence (not the number of levels)
+    include_z: bool = False
+
+    @property
+    def layout(self):
+        return self.output_policy.layout if self.output_policy is not None else "legacy"
 
 
 @dataclass(frozen=True)
