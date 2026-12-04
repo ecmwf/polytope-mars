@@ -46,7 +46,7 @@ features = {
 
 
 class PolytopeMars:
-    def __init__(self, config=None, log_context=None):
+    def __init__(self, config=None, log_context=None, datacube_factory=None):
         # Initialise polytope-mars configuration
         self.log_context = log_context
         self.id = log_context["id"] if log_context else "-1"
@@ -62,6 +62,7 @@ class PolytopeMars:
 
         self.coverage = {}
         self.split_request = False
+        self.datacube_factory = datacube_factory
 
     def _has_subhourly_step_transform(self) -> bool:
         """Check if the step axis has a subhourly_step type_change transform configured."""
@@ -574,7 +575,7 @@ class PolytopeMars:
         logging.info(f"{self.id}: Gribjump/setup time start: {start}")  # noqa: E501
 
         if self.conf.datacube.type == "gribjump":
-            fdbdatacube = gj.GribJump()
+            fdbdatacube = self.datacube_factory() if self.datacube_factory is not None else gj.GribJump()
         else:
             raise NotImplementedError(f"Datacube type '{self.conf.datacube.type}' not found")  # noqa: E501
 
