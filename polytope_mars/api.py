@@ -240,6 +240,11 @@ class PolytopeMars:
             coordinates = (("t",) if domain_type == "Trajectory" else ()) + ("x", "y")
             if include_vertical(request):
                 coordinates += ("z",)
+        inventory = ()
+        if feature_type in ("timeseries", "position", "verticalprofile", "polygon"):
+            units = feature.shape if feature_type == "polygon" else feature.points
+            labels = feature.labels if feature.labels is not None else [None] * len(units)
+            inventory = tuple(enumerate(labels))
         return RequestHeader(
             feature_type=feature_type,
             domain_type=domain_type,
@@ -250,6 +255,7 @@ class PolytopeMars:
             extra=extra,
             output_policy=policy,
             include_z=include_vertical(request),
+            request_inventory=inventory,
         )
 
     def _check_points_per_field(self, request, feature):
