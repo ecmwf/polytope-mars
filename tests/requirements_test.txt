@@ -3,3 +3,5 @@
 pytest
 pygribjump
 gribjumplib
+# format: tensogram (tests/test_tensogram.py skips without it)
+tensogram>=0.24.0

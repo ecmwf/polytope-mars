@@ -122,7 +122,9 @@ class TestFeatureFactory:
     def test_boundingbox_1_axes(self):
         self.request["feature"]["axes"] = ["latitude"]
         self.request["feature"]["points"] = [[-1], [0], [1]]
-        with pytest.raises(ValueError):
+        # A bounding box needs both latitude and longitude axes: the feature validation rejects it
+        # before the points are looked at (bbox contract of #108).
+        with pytest.raises(KeyError, match="Missing required axis longitude"):
             PolytopeMars(self.cf).extract(self.request)
 
     def test_boundingbox_no_points(self):
