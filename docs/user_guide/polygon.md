@@ -84,15 +84,54 @@ For a polygon within the `feature` dictionary two fields are required
 
 For a polygon `type` must be `polygon`.
 
-The values in `points` must correspond to a latitude and a longitude. The first point and last point must also be the same to complete the polygon.
+Vertices in `shape` follow `axes`, which defaults to `["latitude", "longitude"]`.
+Set `axes` to `["longitude", "latitude"]` for longitude-first coordinates.
+Repeating the first vertex at the end of a ring is optional. Each ring needs at
+least three distinct vertices, tracing its boundary without crossing edges.
 
-The polygon feature also has a max number of points that can be requested in the perimeter of the polygon, and the max area of the polygon is also constrained based on the vonfig provided.
+Three structures are accepted:
 
-`shape` can also take multiple polygons in a single request in the following form:
+* **A list of points**: one filled polygon, in either direction.
+* **A list of rings**: several separate filled polygons, in either direction.
+  An inner ring in this form is another filled polygon, **not a hole**.
+* **A list of polygons, each a list of rings**: the first ring is the outer
+  boundary and subsequent rings are holes. A polygon containing only an outer
+  ring is direction-free. For a polygon with holes, the outer ring must be
+  **anticlockwise** and each hole **clockwise**, judged in `(longitude, latitude)`
+  regardless of `axes` (the GeoJSON right-hand rule). Wrong winding is rejected,
+  never silently reversed; errors identify the polygon and ring by zero-based index.
+  Each hole must be covered by its outer ring. Points inside holes are excluded.
+
+For example, several filled polygons:
 
 ```python
 "shape" : [[[-1, 1], [-1, 0], [0, 1], [-1, 1]], [[-2, 2], [-2, 1], [1, 2], [-2, 2]]],
 ```
+
+One polygon with a hole (default latitude-first coordinates, closing vertices omitted):
+
+```json
+{
+    "type": "polygon",
+    "shape": [[
+        [[50, 7], [50, 8], [51, 8], [51, 7]],
+        [[50.4, 7.4], [50.6, 7.4], [50.6, 7.6], [50.4, 7.6]]
+    ]],
+    "labels": ["lake-shore"]
+}
+```
+
+Optional `labels` must contain one unique string or integer per polygon, **not
+per ring**: one for a list of points, one per ring for separate filled polygons,
+or one per outer ring together with all its holes in the last form. Labels are
+validated and attached as selection tags; streaming label output depends on the
+encoder's label support.
+
+Empty rings, mixed nesting and extra wrappers around the last form are rejected
+with an error showing the accepted structures. The total vertex count across
+**all** rings (including repeated closing vertices) is constrained by
+`limits.max_polygon_points`. Area-based sizing uses outer area minus hole areas
+for polygons in the last form. Existing filled-polygon area estimates are unchanged.
 
 User can also request ranges for other keys such as `number`. In this case the polygon cutout will be returned for each of the values requested.
 
