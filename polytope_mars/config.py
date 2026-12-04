@@ -1,8 +1,8 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -14,9 +14,22 @@ class DatacubeConfig(ConfigModel):
 class CovjsonEncoderConfig(ConfigModel):
     #: name of the parameter database (``covjsonkit/data/<param_db>``)
     param_db: str = "ecmwf"
+    #: full compatibility policy, server-side only; legacy is planned for retirement after one release
+    layout: Literal["legacy", "spec"] = "spec"
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024
+    #: total RAM for pending area-series values; zero is disk-only (safe default)
+    spill_memory_limit: int = 0
+    #: optional operator safeguard for the spec point buffer model; None preserves uncapped behavior
+    max_point_buffer_bytes: Optional[int] = Field(default=None, strict=True, gt=0)
+
+    @field_validator("spill_memory_limit", mode="before")
+    @classmethod
+    def _check_spill_memory_limit(cls, value):
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError("encoders.covjson.spill_memory_limit must be a non-negative integer number of bytes")
+        return value
 
     @field_validator("max_fragment_bytes", mode="before")
     @classmethod

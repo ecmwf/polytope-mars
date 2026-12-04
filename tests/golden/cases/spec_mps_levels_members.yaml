@@ -1,0 +1,56 @@
+description: mps levels members
+grid: octahedral_1280
+request:
+  class: od
+  stream: enfo
+  type: pf
+  levtype: pl
+  expver: '0001'
+  domain: g
+  date: '20240101'
+  time: '0000'
+  param: '130'
+  step: 0/6/12
+  number: 1/2
+  feature:
+    type: timeseries
+    points:
+    - - 51.5
+      - 0.1
+    - - 40.0
+      - 10.0
+    time_axis: step
+  levelist: 500/850
+fake:
+  axes:
+    class:
+    - od
+    stream:
+    - enfo
+    type:
+    - pf
+    levtype:
+    - pl
+    expver:
+    - '0001'
+    domain:
+    - g
+    date:
+    - '20240101'
+    time:
+    - '0000'
+    param:
+    - '130'
+    step:
+    - '0'
+    - '6'
+    - '12'
+    number:
+    - '1'
+    - '2'
+    levelist:
+    - '500'
+    - '850'
+checks:
+  domainType: MultiPointSeries
+  coverages: 2

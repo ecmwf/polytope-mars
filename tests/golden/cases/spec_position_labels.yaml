@@ -1,0 +1,31 @@
+description: position labels
+grid: efas_local_regular
+request:
+  class: ce
+  stream: efas
+  type: fc
+  levtype: sfc
+  expver: '0001'
+  origin: ecmf
+  domain: g
+  model: lisflood
+  date: '20240101'
+  time: '0000'
+  param: '240023'
+  step: 6/12/18
+  feature:
+    type: position
+    points:
+    - - 50.75
+      - 7.1
+    - - 50.7
+      - 7.15
+    labels:
+    - north
+    - south
+checks:
+  domainType: PointSeries
+  coverages: 2
+  labels:
+  - north
+  - south

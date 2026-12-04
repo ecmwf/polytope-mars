@@ -1,0 +1,16 @@
+{
+  "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
+  "polytope-python": "2.1.23.dev109",
+  "covjsonkit": {
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/cjk-area-mps/covjsonkit",
+    "commit": "c834cb8178517903deadabd380ca4f66b6eab921",
+    "dirty": false
+  },
+  "polytope-mars": {
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/cjk-area-mps/oracle-pm",
+    "commit": "9b3482e9c14931355a9c4037cfa183602ece87b4",
+    "dirty": false
+  },
+  "serialization": "json.dumps(coverage).encode(\"utf-8\")",
+  "missing_mode": "empty"
+}
