@@ -133,12 +133,19 @@ def _array_bytes(array, seen):
 
 
 def _object_bytes(value, seen):
-    if id(value) in seen:
-        return 0
-    seen.add(id(value))
-    total = sys.getsizeof(value)
-    if isinstance(value, (list, tuple, set, frozenset)):
-        total += sum(_object_bytes(item, seen) for item in value)
+    # Iterative traversal avoids a Python frame and generator per tag/table member.
+    # Preserve identity-based deduplication, including shared labels and cyclic containers.
+    total = 0
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        key = id(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        total += sys.getsizeof(item)
+        if isinstance(item, (list, tuple, set, frozenset)):
+            pending.extend(item)
     return total
 
 

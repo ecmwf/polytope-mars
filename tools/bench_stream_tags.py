@@ -3,6 +3,8 @@
 Run with the task venv; each sample is a fresh child with one one-point warmup.
 Wall time covers PM construction + streaming (not imports). RSS is the sampled
 whole-process peak, including imports/warmup; WSL high-water accounting is noisy.
+--profile records extraction/stream consumption only, after PM construction.
+--counts/--compressed-only select cases; each round interleaves adjacent checkout pairs.
 """
 
 import argparse
@@ -47,16 +49,29 @@ def worker(args):
     for _ in pm.extract_stream(request):
         pass
     digest, size = hashlib.sha256(), 0
+    profiler = None
+    if args.profile is not None:
+        import cProfile
+
+        profiler = cProfile.Profile()
+    cpu_start = time.process_time()
     start = time.perf_counter()
     pm, request = make_polytope_mars(c, config_update={"options": options})
+    if profiler is not None:
+        profiler.enable()
     for chunk in pm.extract_stream(request):
         digest.update(chunk)
         size += len(chunk)
     elapsed = time.perf_counter() - start
+    cpu_elapsed = time.process_time() - cpu_start
+    if profiler is not None:
+        profiler.disable()
+        profiler.dump_stats(str(args.profile))
     print(
         json.dumps(
             {
                 "seconds": elapsed,
+                "cpu_seconds": cpu_elapsed,
                 "ru_maxrss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
                 "sha256": digest.hexdigest(),
                 "bytes": size,
@@ -94,15 +109,21 @@ def sample(command, cwd):
 
 
 def main(args):
-    jobs = [
-        (name, repo, n, labelled, uncompressed, repeat)
-        for name, repo in (("baseline", args.baseline), ("tags", args.repo))
-        for n in (1, 10, 100, 1000)
-        for labelled in (False, True)
-        for uncompressed in (False, True)
-        for repeat in range(args.runs)
-    ]
-    random.Random(124).shuffle(jobs)
+    jobs = []
+    modes = (False,) if args.compressed_only else (False, True)
+    randomizer = random.Random(124)
+    for repeat in range(args.runs):
+        round_jobs = []
+        for n in args.counts:
+            for labelled in (False, True):
+                paired = [
+                    (name, repo, n, labelled, mode, repeat)
+                    for mode in modes
+                    for name, repo in (("baseline", args.baseline), ("tags", args.repo))
+                ]
+                randomizer.shuffle(paired)
+                round_jobs.extend(paired)
+        jobs.extend(round_jobs)
     results = []
     for name, repo, n, labelled, uncompressed, repeat in jobs:
         cmd = [sys.executable, str(Path(__file__).resolve()), "--worker", "--repo", str(repo), "--points", str(n)]
@@ -119,9 +140,9 @@ def main(args):
         )
     summaries = []
     for name in ("baseline", "tags"):
-        for n in (1, 10, 100, 1000):
+        for n in args.counts:
             for labelled in (False, True):
-                for uncompressed in (False, True):
+                for uncompressed in modes:
                     key = (name, n, labelled, uncompressed)
                     selected = [
                         r for r in results if tuple(r[k] for k in ("repo", "points", "labelled", "uncompressed")) == key
@@ -133,6 +154,13 @@ def main(args):
                             "labelled": labelled,
                             "uncompressed": uncompressed,
                             "seconds": statistics.median(r["seconds"] for r in selected),
+                            "seconds_q1": statistics.quantiles(
+                                [r["seconds"] for r in selected], n=4, method="inclusive"
+                            )[0],
+                            "seconds_q3": statistics.quantiles(
+                                [r["seconds"] for r in selected], n=4, method="inclusive"
+                            )[2],
+                            "cpu_seconds": statistics.median(r["cpu_seconds"] for r in selected),
                             "rss_bytes": statistics.median(r["sampled_rss_bytes"] for r in selected),
                             "ru_maxrss_bytes": statistics.median(r["ru_maxrss_bytes"] for r in selected),
                             "hashes": sorted({r["sha256"] for r in selected}),
@@ -165,6 +193,9 @@ if __name__ == "__main__":
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--counts", type=int, nargs="+", default=[1, 10, 100, 1000])
+    parser.add_argument("--compressed-only", action="store_true")
+    parser.add_argument("--profile", type=Path)
     parser.add_argument("--worker", action="store_true")
     parser.add_argument("--points", type=int)
     parser.add_argument("--labelled", action="store_true")

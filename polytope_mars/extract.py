@@ -522,6 +522,13 @@ class BlockExtractor:
         if cached is not None:
             return cached[1]
         table, ids = spatial_node.point_tags(node)
+        if not self.header.tag_sets:
+            # The usual point-feature case is one bulk node: its local ids already are global ids.
+            self.header.tag_sets.extend(table)
+            self._tag_cache[id(node)] = (node, ids)
+            return ids
+        if not self._tag_lookup:
+            self._tag_lookup.update((tags, i) for i, tags in enumerate(self.header.tag_sets))
         remap = []
         for tags in table:
             if tags not in self._tag_lookup:

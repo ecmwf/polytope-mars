@@ -266,3 +266,24 @@ def test_per_field_fallback_keeps_polygon_coordinate_tags(monkeypatch):
     for block in coords:
         actual = {tuple(cell): ext.header.tag_sets[i] for cell, i in zip(zip(block.lat, block.lon), block.tag_ids)}
         assert actual == expected
+
+
+def test_object_bytes_preserves_shared_identity_and_cycles():
+    import sys
+
+    shared = (1, "shared-label")
+    first, second = frozenset([shared]), frozenset([shared])
+    table = [first, second, first]
+    table.append(table)
+    objects = {id(value): value for value in (table, first, second, shared, *shared)}
+    expected = sum(sys.getsizeof(value) for value in objects.values())
+    assert spatial_node._object_bytes(table, set()) == expected
+
+
+def test_first_bulk_tag_table_borrows_ids_without_building_remap():
+    ext = extractor(case("octahedral_1280"))
+    node = SimpleNamespace(point_count=2, tag_sets=[{(0, None)}, {(1, None)}], tag_ids=np.array([1, 0], dtype=np.int32))
+    ids = ext._node_tag_ids(node)
+    assert ids is node.tag_ids
+    assert ext._tag_lookup == {}
+    assert [ext.header.tag_sets[i] for i in ids] == [{(1, None)}, {(0, None)}]
