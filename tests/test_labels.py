@@ -1259,7 +1259,7 @@ def _square(a, b):
 
 
 class TestPolygonLabels:
-    """Each polygon (ring) is one labelled unit: depth 2 is one ring, depth 3 a list of rings."""
+    """Each polygon is one labelled unit; its holes share the outer ring's label."""
 
     @staticmethod
     def _polygon(shape, labels=None):
@@ -1302,19 +1302,13 @@ class TestPolygonLabels:
         feature = self._polygon([_square(0, 10), _square(4, 6)], ["Outer", "Inner"])
         assert self._tags(feature) == [(0, "Outer"), (1, "Inner")]
 
-    @pytest.mark.parametrize(
-        "shape",
-        [
-            [[_square(0, 4)], [_square(6, 10)]],  # depth 4
-            [[_square(0, 10), _square(4, 6)]],  # depth 5: one MultiPolygon unit with a hole
-        ],
-        ids=["depth-4", "depth-5"],
-    )
-    def test_deeper_nesting_is_rejected(self, shape):
-        """Not supported yet (separate PR). Rejected only by accident today (unpacking error in the area
-        calculation), not by an explicit check; tighten the match when a clear error is added."""
-        with pytest.raises(ValueError):
-            self._polygon(shape)
+    def test_polygons_with_holes_have_one_label_each(self):
+        feature = self._polygon([[_square(0, 10), _square(4, 6)[::-1]], [_square(12, 14)]], ["Shore", "Island"])
+        assert self._tags(feature) == [(0, "Shore"), (1, "Island")]
+
+    def test_excess_nesting_is_rejected(self):
+        with pytest.raises(ValueError, match="depth >= 5"):
+            self._polygon([[[_square(0, 10), _square(4, 6)[::-1]]]])
 
 
 class TestLabelsRejectedForUnsupportedFeatures:
