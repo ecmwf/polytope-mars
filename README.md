@@ -37,7 +37,7 @@ Current features include:
 * [Bounding Box](docs/user_guide/boundingbox.md)
 * [Trajectory](docs/user_guide/trajectory.md)
 * [Polygon](docs/user_guide/polygon.md)
-* [Frame](docs/user_guide/frame.md)
+* Frame
 * [Circle](#circle)
 * [Position](#position)
 * [Shapefile](#shapefile)
@@ -81,11 +81,11 @@ request = {
     "domain" : "g",
     "param" : "228/49/164/165/166/167",
     "number" : "1/to/5",
-    "step" : "0/1"
+    "step" : "0/1",
     "feature" : {
         "type" : "timeseries",
         "points" : [[51.5073219, 2.1]],
-        "axis" : "step",
+        "axes" : "step",
     },
 }
 
@@ -120,11 +120,11 @@ request = {
     "domain" : "g",
     "param" : "228/49/164/165/166/167",
     "number" : "1/to/5",
-    "step" : "0/1"
+    "step" : "0/1",
     "feature" : {
         "type" : "timeseries",
         "points" : [[51.5073219, 2.1]],
-        "axis" : "step",
+        "axes" : "step",
     },
 }
 
@@ -265,6 +265,12 @@ Multiple polygons can be requested by nesting a list of rings:
 
 ### Frame
 
+> \[!WARNING\]
+> The `frame` feature is not currently usable: the `Frame` class is abstract (it
+> does not implement `required_keys` and `required_axes`), so a `frame` request
+> cannot be built through the API yet. The request below shows the intended
+> format only.
+
 A hollow rectangular band between an inner and an outer box. Each corner is
 `[latitude, longitude]`.
 
@@ -300,6 +306,12 @@ The nearest grid point to each requested point, returned as a point series.
 ```
 
 ### Shapefile
+
+> \[!WARNING\]
+> The `shapefile` feature is not currently usable: the `Shapefile` class is
+> abstract (it does not implement `required_keys` and `required_axes`), so a
+> `shapefile` request cannot be built through the API yet. The request below
+> shows the intended format only.
 
 All grid points inside the geometry of a shapefile on disk.
 

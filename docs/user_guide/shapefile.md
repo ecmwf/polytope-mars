@@ -1,5 +1,10 @@
 # Shapefile
 
+> **Note:** the `shapefile` feature is not currently usable. The `Shapefile`
+> class is abstract (it does not implement `required_keys` and `required_axes`),
+> so a `shapefile` request cannot be built through the API yet. The examples
+> below show the intended format only.
+
 ## Basic Example
 
 An example shapefile request via Earthkit-data:

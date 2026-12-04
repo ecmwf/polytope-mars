@@ -60,5 +60,6 @@ For a position `type` must be `position`.
 
 `axes` refers to the axes on which to generate the position. The default is
 `["latitude", "longitude"]`. Only `latitude` and `longitude` are permitted for
-the position feature; time axes such as `step` or `date` are not allowed and
-will raise an error.
+the position feature. If `axes` is given as a list, any value other than
+`latitude` or `longitude` (for example `step` or `date`) raises an error. An
+empty list, or a value that is not a list, falls back to the default.

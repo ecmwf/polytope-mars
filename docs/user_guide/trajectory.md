@@ -135,11 +135,12 @@ request = {
     "levtype" : "pl",
     "levelist" : "500",
     "number" : "1",
-    "step" : "0/1"
+    "step" : "0",
     "feature" : {
         "type" : "trajectory",
-        "points" : [[-1, -1], [0, 0], [-1, -1]],
-        "axes" : ['latitude', 'longitude']
+        "points" : [[-1, -1], [0, 0], [1, 1]],
+        "axes" : ["latitude", "longitude"],
+        "inflation" : 0.1,
 	},
 }
 ```
@@ -149,12 +150,13 @@ The following points would be returned:
 * `lat: -1, long: -1, pressure level: 500, step: 0`
 * `lat: 0, long: 0, pressure level: 500, step: 0`
 * `lat: 1, long: 1, pressure level: 500, step: 0`
-* `lat: -1, long: -1, pressure level: 500, step: 1`
-* `lat: 0, long: 0, pressure level: 500, step: 1`
-* `lat: 1, long: 1, pressure level: 500, step: 1`
+
+Only a single `step` is currently supported for a trajectory: a `step` such as `"0/1"` in the main body of the request raises an error.
 
 The user does not have to give `step` as the time axis. In the case of a climate dataset `datetime` can also be used.
 
 Combinations such as `"axes" : ['latitude', 'step']` will return an error.
 
-If `step` is included as an `axis` and also in the main body of teh request. An error that the request is overspecified will also be thrown.
+If `levelist` is included in `axes` and also in the main body of the request, an error that the request is overspecified will be thrown. (This overspecification check is only made for `levelist`, not for `step`.)
+
+The `round` shape (the default for `inflate`) is not available for trajectories whose points have four values (`latitude`, `longitude`, `levelist`, `step`); for these, `"inflate" : "box"` must be given, otherwise an error is raised.

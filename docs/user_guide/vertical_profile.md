@@ -131,11 +131,12 @@ request = {
     "type" : "pf",
     "date" : "20241006",
     "time" : "0000",
-    "levtype" : "sfc",
+    "levtype" : "pl",
     "expver" : "0079",
     "domain" : "g",
     "param" : "164/167/169",
     "number" : "1/to/50",
+    "step" : "0",
     "levelist" : "0/to/1000",
     "feature" : {
         "type" : "verticalprofile",
@@ -149,5 +150,3 @@ request = {
 This is equivalent to the first request presented.
 
 Atleast one of `range` or `levelist` must be included in the request, but not both. In this case an error will be provided telling the user that `levelist` is overspecified.
-
-Conversely at least one of `range` or `levelist` must be included.
