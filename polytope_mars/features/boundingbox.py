@@ -4,11 +4,13 @@ from polytope_feature import shapes
 
 from ..feature import Feature
 from ..utils.areas import bbox_lon_intervals, field_area, get_boundingbox_area
+from ..utils.labels import reject_labels
 
 
 class BoundingBox(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "boundingbox"
+        reject_labels(feature_config, "boundingbox")
         if "points" not in feature_config:
             raise KeyError("Bounding box must have points in feature")
         self.points = feature_config.pop("points", [])

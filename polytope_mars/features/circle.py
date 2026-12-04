@@ -2,11 +2,13 @@ from polytope_feature import shapes
 
 from ..feature import Feature
 from ..utils.areas import field_area, get_circle_area_from_coords
+from ..utils.labels import reject_labels
 
 
 class Circle(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "circle"
+        reject_labels(feature_config, "circle")
         if len(feature_config["center"][0]) < 2 or len(feature_config["center"][0]) > 3:
             raise ValueError("Circle center must have two values, latitude and longitude")
         self.center = feature_config.pop("center")
