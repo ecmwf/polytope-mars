@@ -31,6 +31,29 @@ The extraction loop knows nothing about output formats and the encoders know not
 at the **block IR** (`polytope_mars/blocks.py`): plain data objects, so that an encoder in another package
 (covjsonkit) can consume them structurally without importing polytope-mars.
 
+## Output policy
+
+The API resolves the server's `encoders.covjson.layout` once into an immutable `OutputPolicy` and
+passes it in `RequestHeader.output_policy` to the planner, with the same layout explicitly passed to
+covjsonkit. The server default is `spec`; historical producers without a policy retain `legacy`.
+`RequestHeader.include_z` records actual vertical presence, not the number of levels. The header's
+`layout` property exposes the resolved selection structurally without a covjsonkit import of PM.
+Tensogram always selects the historical physical/time plan, independently of this CovJSON option.
+
+The legacy Plan classes and `legacy_format.py` retain their formatting/grouping contract. Spec Plan
+variants share physical group enumeration but use the scalar helpers in `spec_format.py`, valid UTC
+times, normalized anoffset metadata, and distinct hdate+time run references. Spec hindcasts use
+request-local independent date/hdate/time axis options; legacy slicing options do not change.
+
+Spec area planning lives separately in `area_series.py`: one physical group per instant, with
+explicit run/member series identity. Only CovJSON spec headers set `extra.series_kind = "area"`
+and domain `MultiPointSeries`; extraction dispatch uses that marker, never MPS domain type alone
+(point MPS must not accidentally enter the budgeted area path). Groups are ordered run/member/time,
+finishing each active spill as soon as possible; the writer replays its polygons in request order.
+Final v3 area-MPS expectations come from the non-streaming oracle. Only the separate point MPS/tag
+expansion stage remains strict-xfailed; never generate expected bytes from the stream.
+
+
 ## The block IR (`polytope_mars/blocks.py`)
 
 All classes are frozen dataclasses.
@@ -41,19 +64,30 @@ All classes are frozen dataclasses.
 | field | meaning |
 | --- | --- |
 | `feature_type` | the request's feature type (`boundingbox`, `polygon`, `timeseries`, ...) |
-| `domain_type` | `"MultiPoint"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
+| `domain_type` | `"MultiPoint"`, area `"MultiPointSeries"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
 | `time_axis` | which group-path key feeds the `t` axis: `"date"`, `"hdate"`, `"step"` or `"month"` |
 | `parameters` | tuple of `ParamInfo(id, shortname, name, unit, description)` in emission order |
 | `mars_metadata` | request keys common to all coverages, insertion order kept |
 | `referencing_coordinates` | coordinate names of the collection's reference system and of every coverage's composite axis |
 | `extra` | encoder-specific knobs (e.g. `{"pointseries_order": "series_major"}` for EFAS timeseries) |
+| `request_inventory` | optional tuple of `(request index, label or None)` for point features and polygons, including unlabelled requests |
+| `tag_sets` | request-local append-only list of immutable tag sets; coordinate blocks index entries already present, but the table need not be complete at `begin()` |
 
 **`FieldGroup`** — one output coverage (for MultiPoint domains): `index` (0-based emission order), `path` (group-fixed
 MARS keys), `t` (ISO-8601 `Z` datetimes for the coverage `t` axis, computed by polytope-mars), `params` (param ids of
 the group in emission order), `levels` (levelist values, `()` when none), `n_points` (points per (param, level)) and
 `mars_metadata` (per-coverage metadata exactly as the legacy encoders produced it).
+For area series, additive defaults `coverage_key=None`, `series_times=()`, `time_index=0` preserve
+historical producers. The spec plan supplies an explicit raw run/member key, a shared immutable
+planned time tuple and each group's index in it. Instant `t` remains separate. Metadata omits step,
+and sparse groups do not shorten the planned axis. `area_series.area_plan` wraps the existing spec
+MultiPoint plan rather than changing any point writer or the Tensogram plan.
 
-**`CoordsBlock(group, lat, lon)`** — the group's coordinates, two float64 arrays of `n_points`.
+**`CoordsBlock(group, lat, lon, tag_ids=None)`** — the group's coordinates, two float64 arrays of `n_points`.
+Optional int32 `tag_ids` has exactly one entry per coordinate pair and indexes `header.tag_sets`. It is read in
+prepared coordinate order, concatenated/remapped across spatial nodes. Uniform ids are broadcast views rather
+than a Python tag object per point. The spec area writer partitions by these ids, including overlaps.
+Legacy CovJSON and Tensogram ignore them, preserving their union output.
 
 **`ValuesBlock(group, param, level, values)`** — one field: float64 array of `n_points`, NaN where missing; `level`
 is one of `group.levels`, or `None` when `levels == ()`.
@@ -76,6 +110,22 @@ interleaves with another). Exception: a group fetched one field per call (it doe
 *planned* param in `FieldGroup.params` and writes no `ValuesBlock` for a param without data; encoders must write
 what they receive, not what `params` lists. Consecutive groups with equal `mars_metadata` and `levels` form one
 coverage series for point features.
+
+The tag reader (`spatial_node.point_tags`) uses per-point tables/accessors, never the node's union of tags.
+Nearest queries are registered with their individual tags, matching `Polytope.retrieve`, so the backend can
+retag the resolved cells correctly. Compression parity tests cover same-cell duplicates, neighbouring cells
+on one latitude row, both HEALPix and octahedral grids, and overlapping/holed polygon selections. Longitude
+compression is retained; `feature.uncompressed_axes()` is not needed for these cases with current polytope.
+Prepared-tree accounting includes tag-id arrays, non-empty tag tables/labels and the request's remapped ids,
+deduplicating shared backing buffers and table objects. It remains a storage measure, not total process RSS.
+
+The CK `stream_area.AreaSeriesWriter` keeps only one run/member union, with a globally capped RAM
+spill and fragmented temporary-file fallback. There is no mmap or composite text cache. PM reserves
+the configured RAM cap, row descriptors, coordinates/tag/mask working storage and fragment buffers
+in `UnitSizing`. Reordered area units conservatively price every Python field in the unit, avoiding
+the old one-complete-group assumption under adversarial branch order. `end_iter()` finalizes the last
+series without a whole-coverage join. The extraction generator owns `close()` in `finally`, including
+on cancellation; encoders lacking these optional capabilities retain the old protocol.
 
 ## The encoder interface (`polytope_mars/encoders/base.py`)
 

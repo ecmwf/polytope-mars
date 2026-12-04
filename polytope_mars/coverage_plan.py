@@ -35,6 +35,7 @@ from .legacy_format import (
     time_offset,
     tree_metadata,
 )
+from .spec_format import LEGACY, anoffset_value, iso_utc, reference, step_delta
 
 __all__ = ["Branch", "GroupPlan", "TreeInfo", "analyse_tree", "make_plan", "time_axis_role"]
 
@@ -127,12 +128,14 @@ def year_month(g) -> str:
     return f"{year:04d}-{month:02d}"
 
 
-def time_axis_role(request: dict, feature_type: str) -> str:
+def time_axis_role(request: dict, feature_type: str, policy=LEGACY) -> str:
     """The legacy ``retrieve_data`` dispatch: which ``from_polytope*`` method encoded this request.
 
     ``"date"`` = ``from_polytope``, ``"hdate"`` = ``from_polytope_reforecast``, ``"step"`` =
     ``from_polytope_step``, ``"month"`` = ``from_polytope_month``.
     """
+    if policy.spec and "hdate" in request:
+        return "hdate"
     if "dataset" in request:
         if request["dataset"] == "climate-dt":
             if request.get("stream") == "clmn":
@@ -642,5 +645,85 @@ def plan_class(feature_type: str, domain_type: str, role: str):
         raise NotImplementedError(f"No coverage layout for feature {feature_type!r} with time axis {role!r}") from None
 
 
-def make_plan(info: TreeInfo, feature_type: str, domain_type: str, role: str, request: dict) -> Plan:
-    return plan_class(feature_type, domain_type, role)(info, feature_type, request)
+class SpecPlanMixin:
+    """Spec variants share physical groups, but never use legacy time formatting.
+
+    Keep metadata insertion order from each encoder's tree walk. Logical point MPS
+    and tag routing are deliberately left to the subsequent contract stages.
+    """
+
+    def __init__(self, info, feature_type, request):
+        super().__init__(info, feature_type, request)
+        self._references = {}
+        self._valid_times = {}
+        values = info.values.get("anoffset")
+        self._anoffset = anoffset_value(values) if values else None
+
+    def datetime_z(self, g):
+        if self.time_axis == "month":
+            return f"{year_month(g)}-01T00:00:00Z"
+        return iso_utc(self.ref(g))
+
+    def ref(self, g):
+        key = tuple(g.path.get(k) for k in ("date", "hdate", "time", "year", "month"))
+        if key not in self._references:
+            self._references[key] = reference(g.path, self.time_axis)
+        return self._references[key]
+
+    def valid(self, g):
+        ref = self.ref(g)
+        step = g.path.get("step")
+        offset = self._anoffset if g.path.get("class") in {"ce", "ef", "gf"} else 0
+        key = (ref, str(step), offset)
+        if key not in self._valid_times:
+            self._valid_times[key] = ref + step_delta(step) - pd.Timedelta(hours=offset or 0)
+        return self._valid_times[key]
+
+    def t(self, g):
+        if self.time_axis == "month" and not g.path.get("step"):
+            return (self.datetime_z(g),)
+        return (iso_utc(self.valid(g)),)
+
+    def series_key(self, g):
+        if isinstance(self, TimeSeriesReforecastPlan):
+            return () if self.collapse() else (self.ref(g),)
+        return super().series_key(g)
+
+    def metadata(self, g):
+        m = super().metadata(g)
+        if "anoffset" in g.path:
+            m["anoffset"] = self._anoffset
+        if isinstance(self, PositionDatePlan):
+            m["levelist"] = g.levels[0] if g.levels else 0
+        if "Forecast date" in m:
+            m["Forecast date"] = self.datetime_z(g)
+        if self.time_axis == "step":
+            if not isinstance(self, TimeSeriesStepPlan) or self.info.multi("date"):
+                m.pop("Forecast date", None)
+            else:
+                # The scalar reference belongs to the date, not to each separate time node.
+                m["Forecast date"] = iso_utc(pd.Timestamp(g.path["date"]))
+            if isinstance(self, TimeSeriesStepPlan):
+                m["levelist"] = g.levels[0] if g.levels else 0
+        if self.time_axis == "hdate":
+            if g.path.get("class") == "ce" and g.path.get("stream") == "efcl":
+                m.pop("Forecast date", None)
+                m.pop("step", None)
+            elif "Forecast date" in m:
+                m["Forecast date"] = iso_utc(self.ref(g))
+        return m
+
+
+_SPEC_PLANS = {cls: type("Spec" + cls.__name__, (SpecPlanMixin, cls), {}) for cls in set(_PLANS.values())}
+
+
+def make_plan(info: TreeInfo, feature_type: str, domain_type: str, role: str, request: dict, policy=LEGACY) -> Plan:
+    area_feature = feature_type in ("boundingbox", "polygon", "circle", "frame", "shapefile")
+    area = policy.spec and domain_type == "MultiPointSeries" and area_feature
+    cls = plan_class(feature_type, "MultiPoint" if area else domain_type, role)
+    cls = _SPEC_PLANS[cls] if policy.spec else cls
+    if area:
+        from .area_series import area_plan
+
+        cls = area_plan(cls)
+    return cls(info, feature_type, request)

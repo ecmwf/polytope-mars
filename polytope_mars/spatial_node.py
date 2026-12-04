@@ -21,6 +21,8 @@ those indexes plus one -- exact, not estimated, and the only input the memory mo
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 from polytope_feature.datacube.tensor_index_tree import BulkMergedTensorIndexNode
 
@@ -31,6 +33,7 @@ __all__ = [
     "is_spatial_node",
     "node_bytes",
     "point_count",
+    "point_tags",
     "range_count",
     "tree_summary",
 ]
@@ -104,21 +107,49 @@ class RangeCounts:
         return count
 
 
-def node_bytes(node) -> int:
-    """Bytes a spatial node's own arrays hold: ``coordinates`` (16 B/point) + ``indexes`` (8 B/point).
+def node_bytes(node, seen=None) -> int:
+    """Owned coordinate/index/tag storage, excluding results; optionally deduplicate shared objects.
 
-    The ``lat_values``/``lon_values`` the walker reads are views on ``coordinates``, and the
-    ``result`` arrays belong to the call in flight, not to the tree.
+    Empty tag tables are ignored. Non-empty tables include their Python containers and labels;
+    array views are charged to their backing buffer once across a prepared tree.
     """
-    total = 0
-    for name in ("coordinates", "indexes"):
-        nbytes = getattr(getattr(node, name, None), "nbytes", 0)
-        if isinstance(nbytes, int):
-            total += nbytes
+    seen = set() if seen is None else seen
+    total = sum(_array_bytes(getattr(node, name, None), seen) for name in ("coordinates", "indexes", "tag_ids"))
+    table = getattr(node, "tag_sets", None)
+    if table and any(table):
+        total += _object_bytes(table, seen)
     return total
 
 
-def tree_summary(tree) -> tuple[int, int, int]:
+def _array_bytes(array, seen):
+    if not isinstance(array, np.ndarray):
+        return 0
+    while isinstance(array.base, np.ndarray):
+        array = array.base
+    if id(array) in seen:
+        return 0
+    seen.add(id(array))
+    return array.nbytes
+
+
+def _object_bytes(value, seen):
+    # Iterative traversal avoids a Python frame and generator per tag/table member.
+    # Preserve identity-based deduplication, including shared labels and cyclic containers.
+    total = 0
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        key = id(item)
+        if key in seen:
+            continue
+        seen.add(key)
+        total += sys.getsizeof(item)
+        if isinstance(item, (list, tuple, set, frozenset)):
+            pending.extend(item)
+    return total
+
+
+def tree_summary(tree, tag_arrays=(), tag_sets=()) -> tuple[int, int, int]:
     """``(spatial sub-trees, points, bytes)`` of a prepared tree, counting every spatial node once.
 
     The bytes are the measured form of what :func:`polytope_mars.limits.estimate_tree_bytes` predicts
@@ -127,6 +158,7 @@ def tree_summary(tree) -> tuple[int, int, int]:
     ``FDBDatacube`` and nothing in polytope-mars can read it.
     """
     nodes, points, total, seen = 0, 0, 0, set()
+    storage_seen = set()
     stack = [tree]
     while stack:
         node = stack.pop()
@@ -135,9 +167,52 @@ def tree_summary(tree) -> tuple[int, int, int]:
                 seen.add(id(node))
                 nodes += 1
                 points += point_count(node)
-                total += node_bytes(node)
+                total += node_bytes(node, storage_seen)
             continue
         if not node.children and node is not tree:
             raise RuntimeError(f"Leaf {node!r} is not an array-backed spatial node; the tree was not prepared")
         stack.extend(node.children)
+    total += sum(_array_bytes(array, storage_seen) for array in tag_arrays)
+    if tag_sets and any(tag_sets):
+        total += _object_bytes(tag_sets, storage_seen)
     return nodes, points, total
+
+
+def point_tags(node):
+    """``(tag_sets, int32 ids)`` in coordinate/value order, never the union in ``node.tags``.
+
+    Bulk and per-value longitude nodes share the table interface. Uniform tables use a
+    broadcast view (one int32, not one Python object per point). The method-only fallback
+    supports per-point interfaces without consulting node-level tags.
+    """
+    count = getattr(node, "point_count", None)
+    if count is None:
+        count = len(node.values)
+    table = getattr(node, "tag_sets", None)
+    ids = getattr(node, "tag_ids", None)
+    if table is not None:
+        table = tuple(frozenset(tags) for tags in table)
+        if not table:
+            raise ValueError("Spatial tag table must contain at least one tag set")
+        if ids is None:
+            if len(table) != 1:
+                raise ValueError("Spatial tag table without ids must be uniform")
+            ids = np.broadcast_to(np.zeros(1, dtype=np.int32), (count,))
+    else:
+        read = getattr(node, "tags_of_point", None)
+        table, lookup, ids = [], {}, np.empty(count, dtype=np.int32)
+        for i in range(count):
+            tags = frozenset(read(i)) if callable(read) else frozenset()
+            if tags not in lookup:
+                lookup[tags] = len(table)
+                table.append(tags)
+            ids[i] = lookup[tags]
+        table = tuple(table) or (frozenset(),)
+    ids = np.asarray(ids)
+    if ids.ndim != 1 or len(ids) != count:
+        raise ValueError(f"Spatial tag ids must have one entry per point ({count})")
+    if not np.issubdtype(ids.dtype, np.integer):
+        raise ValueError("Spatial tag ids must be integers")
+    if ids.size and (ids.min() < 0 or ids.max() >= len(table)):
+        raise ValueError("Spatial tag id outside its tag table")
+    return table, ids.astype(np.int32, copy=False)

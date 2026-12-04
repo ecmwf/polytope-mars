@@ -129,9 +129,16 @@ class UnitSizing:
     max_values_per_unit: Optional[int] = None
     #: hard cap on the fields of one call (``limits.max_fields_per_call``)
     max_fields_per_call: int = MAX_FIELDS_PER_CALL
+    #: retained series spill RAM / descriptors and coordinate/partition working storage
+    encoder_bytes: int = 0
+    encoder_bytes_per_point: int = 0
+    #: adversarial branch order may retain every field of a reordered area unit
+    whole_unit_python: bool = False
 
     @classmethod
-    def from_limits(cls, limits, fragment_bytes=None) -> "UnitSizing":
+    def from_limits(
+        cls, limits, fragment_bytes=None, encoder_bytes=0, encoder_bytes_per_point=0, whole_unit_python=False
+    ) -> "UnitSizing":
         """The model of ``config.limits``; ``fragment_bytes`` comes from the encoder in use."""
         return cls(
             budget=limits.memory_budget_bytes,
@@ -141,6 +148,9 @@ class UnitSizing:
             fragment_bytes=_fragment_bytes(fragment_bytes),
             max_values_per_unit=limits.max_values_per_unit,
             max_fields_per_call=limits.max_fields_per_call,
+            encoder_bytes=encoder_bytes,
+            encoder_bytes_per_point=encoder_bytes_per_point,
+            whole_unit_python=whole_unit_python,
         )
 
     # -- the terms -------------------------------------------------------------------------------
@@ -164,7 +174,8 @@ class UnitSizing:
         The points themselves cost nothing here: they live in the prepared tree's spatial nodes, which are
         resident for the whole request and priced by ``limits.max_tree_bytes`` (see the module doc).
         """
-        return self.python_bytes(python_values) + self.fragment_bytes
+        retained = self.encoder_bytes + n_points * self.encoder_bytes_per_point
+        return self.python_bytes(python_values) + self.fragment_bytes + retained
 
     def python_values(self, n_fields: int, group_fields: Optional[int]) -> int:
         """Values of the call that are live at once, counted in fields: one group of it.
@@ -172,7 +183,7 @@ class UnitSizing:
         ``group_fields=None`` means every field of the call instead, which is what a point feature's
         single ``datacube.get`` for its whole tree holds.
         """
-        if group_fields is None:
+        if group_fields is None or self.whole_unit_python:
             return n_fields
         return min(n_fields, max(1, group_fields))
 
@@ -208,8 +219,11 @@ class UnitSizing:
             limits.append(1)
         else:
             per_group = max(self.buffer_bytes(group_fields, n_points, n_ranges), 1)
-            # the Python side holds one group however many groups the call fetches
-            room = self.budget - self.fragment_bytes - self.python_bytes(group_values)
+            if self.whole_unit_python:
+                per_group += self.python_bytes(group_values)
+                room = self.budget - self.call_bytes(n_points, 0)
+            else:
+                room = self.budget - self.call_bytes(n_points, group_values)
             limits.append(_floor_div(room, per_group))
         return max(0, min(limits))
 

@@ -53,6 +53,19 @@ class RequestHeader:
     referencing_coordinates: tuple[str, ...]
     #: encoder-specific knobs (e.g. legacy variant selection); see ``polytope_mars.extract``
     extra: dict = field(default_factory=dict)
+    #: resolved once by the API; absent on historical block producers
+    output_policy: Any = None
+    #: actual vertical-axis presence (not the number of levels)
+    include_z: bool = False
+    #: Request-local, append-only table; each CoordsBlock's ids address entries already present.
+    #: Finalized incrementally, not necessarily complete at encoder.begin(). Encoders may ignore it.
+    tag_sets: list[frozenset] = field(default_factory=list)
+    #: (request index, optional user label), including unlabelled requested points/polygons.
+    request_inventory: tuple[tuple[int, Any], ...] = ()
+
+    @property
+    def layout(self):
+        return self.output_policy.layout if self.output_policy is not None else "legacy"
 
 
 @dataclass(frozen=True)
@@ -73,6 +86,10 @@ class FieldGroup:
     n_points: int
     #: per-coverage mars:metadata exactly as legacy produced it (keys + order)
     mars_metadata: dict[str, Any]
+    #: Logical area series; instant t remains available to field-major consumers.
+    coverage_key: tuple | None = None
+    series_times: tuple[str, ...] = ()
+    time_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -82,6 +99,15 @@ class CoordsBlock:
     lat: np.ndarray
     #: float64 [n]
     lon: np.ndarray
+    #: Optional int32 [n], indexing RequestHeader.tag_sets in exactly lat/lon order.
+    tag_ids: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.tag_ids is not None:
+            if self.tag_ids.ndim != 1 or len(self.tag_ids) != len(self.lat) or len(self.lat) != len(self.lon):
+                raise ValueError("Coordinate tag ids must have one entry per latitude/longitude pair")
+            if not np.issubdtype(self.tag_ids.dtype, np.integer):
+                raise ValueError("Coordinate tag ids must be integers")
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,60 @@
+description: enfh hindcast
+grid: octahedral_1280
+request:
+  class: od
+  stream: enfh
+  type: pf
+  levtype: sfc
+  expver: '0001'
+  domain: g
+  date: '20240101'
+  time: 0000/1200
+  param: '167'
+  step: 0/6
+  number: '1'
+  hdate: 20200101/20210101
+  feature:
+    type: timeseries
+    points:
+    - - 51.5
+      - 0.1
+    time_axis: step
+    labels:
+    - hindcast
+fake:
+  axes:
+    class:
+    - od
+    stream:
+    - enfh
+    type:
+    - pf
+    levtype:
+    - sfc
+    expver:
+    - '0001'
+    domain:
+    - g
+    date:
+    - '20240101'
+    time:
+    - '0000'
+    - '1200'
+    param:
+    - '167'
+    step:
+    - '0'
+    - '6'
+    number:
+    - '1'
+    hdate:
+    - '20200101'
+    - '20210101'
+checks:
+  domainType: PointSeries
+  coverages: 4
+  runs:
+  - '2020-01-01T00:00:00Z'
+  - '2020-01-01T12:00:00Z'
+  - '2021-01-01T00:00:00Z'
+  - '2021-01-01T12:00:00Z'

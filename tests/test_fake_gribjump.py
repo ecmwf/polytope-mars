@@ -84,15 +84,19 @@ def test_extract_raises_data_not_found_like_the_remote_gribjump_by_default():
         FakeGribJump({}, missing_mode="none")
 
 
-def test_datacube_factory_and_timings():
+@pytest.mark.parametrize("layout, n_coverages", [("legacy", 2), ("spec", 1)])
+def test_datacube_factory_and_timings(layout, n_coverages):
     fake = make_fake_gribjump("octahedral_1280")
-    pm = PolytopeMars(fake_gribjump_config_dict("octahedral_1280", REQUEST), datacube_factory=lambda: fake)
+    config = fake_gribjump_config_dict("octahedral_1280", REQUEST)
+    config["encoders"] = {"covjson": {"layout": layout}}
+    pm = PolytopeMars(config, datacube_factory=lambda: fake)
     result = pm.extract(copy.deepcopy(REQUEST))
-    assert len(result["coverages"]) == 2
-    # one extraction unit (one gribjump call) per field group (= coverage) when there is no memory budget
+    assert len(result["coverages"]) == n_coverages
+    # One call per physical instant; spec assembles both into one logical series.
     assert fake.n_extract_calls == 2
     t = pm.timings
-    assert t["n_coverages"] == t["n_groups"] == 2
+    assert t["n_coverages"] == n_coverages
+    assert t["n_groups"] == 2
     assert t["n_units"] == t["n_gribjump_calls"] == 2
     # the two steps are compressed inside one branch, so both coverages share one spatial node
     assert t["n_spatial_subtrees"] == 1

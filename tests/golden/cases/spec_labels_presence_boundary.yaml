@@ -1,0 +1,44 @@
+description: labels presence boundary
+grid: efas_local_regular
+request:
+  class: ce
+  stream: efas
+  type: fc
+  levtype: sfc
+  expver: '0001'
+  origin: ecmf
+  domain: g
+  model: lisflood
+  date: '20240101'
+  time: '0000'
+  param: 240023/240024
+  step: 6/12/18
+  feature:
+    type: timeseries
+    points:
+    - - 50.75
+      - 7.1
+    - - 50.7
+      - 7.15
+    time_axis: step
+    labels:
+    - missing
+    - available
+fake:
+  nan_indices:
+  - 5845641
+  missing:
+  - param: '240024'
+  - step: '12'
+checks:
+  domainType: MultiPointSeries
+  coverages: 1
+  mapping:
+  - 1
+  - 0
+  null_label: missing
+  parameters:
+  - dis06
+  times:
+  - '2024-01-01T06:00:00Z'
+  - '2024-01-01T18:00:00Z'

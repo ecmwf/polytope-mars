@@ -1,0 +1,25 @@
+description: mps surface members
+grid: octahedral_1280
+request:
+  class: od
+  stream: enfo
+  type: pf
+  levtype: sfc
+  expver: '0001'
+  domain: g
+  date: '20240101'
+  time: '0000'
+  param: '167'
+  step: 0/6/12
+  number: 1/2
+  feature:
+    type: timeseries
+    points:
+    - - 51.5
+      - 0.1
+    - - 40.0
+      - 10.0
+    time_axis: step
+checks:
+  domainType: MultiPointSeries
+  coverages: 2
