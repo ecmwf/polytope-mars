@@ -83,7 +83,7 @@ def audit(path, verbose=False, outdir=None):
         cov = json.loads(output.read_text())
     coverages = cov["coverages"]
     lines = [f"{name}: {len(coverages)} coverages"]
-    bad_param = bad_time = bad_step = misaligned = 0
+    bad_param = bad_time = bad_step = bad_level = misaligned = 0
     indices_by_domain = {}
     for ci, c in enumerate(coverages):
         t_values = c["domain"]["axes"].get("t", {}).get("values", [])
@@ -118,6 +118,15 @@ def audit(path, verbose=False, outdir=None):
                         bad_time += 1
                 if "step" in meta and "step" in src and not _step_eq(meta["step"], src["step"]):
                     bad_step += 1
+                if "levelist" in src:
+                    if "z" in composite.get("coordinates", []):
+                        point = composite["values"][i % len(composite["values"])]
+                        level = point[composite["coordinates"].index("z")]
+                    else:
+                        levels = c["domain"]["axes"].get("z", {}).get("values", [])
+                        level = levels[i % len(levels)] if levels else None
+                    if level is None or float(level) != float(src["levelist"]):
+                        bad_level += 1
             seqs.append(seq)
             if verbose:
                 lines.append(f"  cov{ci} {pname} t={t_values[:2]} meta.step={meta.get('step')} fields={len(sources)}")
@@ -132,7 +141,7 @@ def audit(path, verbose=False, outdir=None):
                 misaligned += 1
     lines.append(
         f"  param mismatches: {bad_param}; t mismatches: {bad_time}; step mismatches: {bad_step}; "
-        f"misaligned ranges: {misaligned}"
+        f"level mismatches: {bad_level}; misaligned ranges: {misaligned}"
     )
     return "\n".join(lines)
 

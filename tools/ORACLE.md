@@ -22,11 +22,13 @@ mkdir -p "$SA/venvs"
 "$SA/mkvenv.sh" "$SA/venvs/oracle-fixes" \
   "$SA/wt/oracle-fixes/covjsonkit" "$SA/wt/oracle-fixes/oracle-pm"
 cd "$SA/wt/oracle-fixes/oracle-pm"
-"$SA/venvs/oracle-fixes/bin/python" tools/gen_oracle.py "$SA/oracle-out/v1-fixes"
-"$SA/venvs/oracle-fixes/bin/python" tools/audit_golden.py --outdir "$SA/oracle-out/v1-fixes"
+"$SA/venvs/oracle-fixes/bin/python" tools/gen_oracle.py "$SA/oracle-out/v2"
+"$SA/venvs/oracle-fixes/bin/python" tools/audit_golden.py --outdir "$SA/oracle-out/v2"
+"$SA/venvs/oracle-fixes/bin/python" tools/audit_spec.py "$SA/oracle-out/v2"
 ```
 
-Skip `mkvenv.sh` when the venv already exists. To select #132 instead:
+Skip `mkvenv.sh` when the venv already exists. To select #132 instead (the added
+spec/labels cases require integrated encoders and are expected to fail on #132):
 
 ```sh
 "$SA/venvs/oracle-fixes/bin/python" -m pip install --no-deps -e "$SA/wt/oracle-fixes/covjsonkit-132"
@@ -44,3 +46,24 @@ Both scripts perform extraction inside a Linux `fork` worker. In this environmen
 single-process runs finish writing but segfault during native-library static teardown.
 A fork worker avoids that teardown and propagates extraction errors normally; no FDB is used.
 The tools are local Linux tooling, not a portable server implementation.
+
+## v2 additions
+
+The original 35 cases are unchanged; 17 `spec_*.yaml` files add labels, MPS members
+and levels, anoffset ce/ef/gf, overlap/holes, an antimeridian box and non-EFAS hindcasts.
+Case-local `fake.axes` expresses otherwise unavailable field combinations. Bitmap-missing
+grid indices express a requested point without data. Native all-None point retention
+is separately pinned by covjsonkit unit tests.
+
+`audit_spec.py` checks strict JSON, range cardinality, axes, mapping bounds and duplicate
+cells, label order, null requested points, field/instant pruning, polygon overlap/hole
+exclusion, and antimeridian locality. It writes `case-summary.json` for every case.
+
+The oracle uses PR #124's polygon geometry (adapted only to pre-streaming polygonrules).
+**Non-EFAS hindcast caveat:** the original old API merges time into hdate but its fake
+grid configuration has no corresponding hdate merge, and it dispatches non-ce hdates
+to plain `from_polytope`, bypassing #153. The local harness now keeps independent
+hdate/time axes for timeseries hindcasts and dispatches them to `from_polytope_reforecast`.
+This oracle-only routing repair exercises the required new rule, not the obsolete
+old worker route. `spec_enfh_hindcast` checks two hdates × two times = four run coverages,
+with Forecast date including time. No production streaming dispatch is changed here.
