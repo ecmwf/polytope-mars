@@ -45,9 +45,22 @@ variants share physical group enumeration but use the scalar helpers in `spec_fo
 times, normalized anoffset metadata, and distinct hdate+time run references. Spec hindcasts use
 request-local independent date/hdate/time axis options; legacy slicing options do not change.
 
-This foundation does not yet add logical MultiPointSeries assembly or point-tag expansion. Final v2
-golden expectations are imported from the non-streaming oracle and later-stage cases are explicit
-strict xfails. See `tests/golden/README.md`; never generate spec expected bytes from the stream.
+Spec timeseries selects point `MultiPointSeries` from the requested identity count, not unique snapped
+cells. Its plan keeps levels together; the domain type does **not** send it into area extraction.
+Covjsonkit assembles each logical member/run with a canonical lat/lon-sorted cell dictionary,
+point-major levels, per-request mappings and typed labels. PointSeries/position/vertical-profile tags
+expand in requested order, including duplicates and null cells. Longitude remains compressed; the
+shared tag reader and nearest-query retagging preserve exact request membership.
+
+Spec point buffering has a conservative configurable 32 MiB retained-array/output model cap, refusal
+before first output, high-water timing metadata and explicit cleanup on failure/abandonment. This
+does not make the producer's earlier whole-tree get budget-bounded. No spill files are needed for
+the measured point workloads. Tensogram adds minimal point schema-2 identity metadata while retaining
+field-major grouping; area and trajectory messages retain schema 1.
+
+Final v2 golden bytes are imported from the non-streaming oracle. All point cases match; only two
+new polygon cases remain strict `§10 area MPS (oracle v3)` xfails. Existing area output is unchanged.
+See `tests/golden/README.md`; never generate spec expected bytes from the stream.
 
 
 ## The block IR (`polytope_mars/blocks.py`)

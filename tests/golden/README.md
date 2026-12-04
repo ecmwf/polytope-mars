@@ -28,11 +28,12 @@ The import verifies `provenance.json` and `SHA256SUMS`, writes only `expected_sp
 historical expectation destinations. It never calls streaming or regenerates spec bytes.
 See `expected_spec/README.md` for the harness and covjsonkit commits.
 
-Every spec case runs in both missing-data modes. The final v2 contracts deferred to §3/§4 are
-listed explicitly per case in `spec_pending.yaml` and marked `xfail(strict=True)`; an unexpected
-pass is a failure until the staging reason is removed. §10 area-MPS needs a new versioned oracle,
-not replacement of v2's area bytes. Buffered `extract()` is compared with parsed streaming output
-over the whole corpus in spec mode (the polygon-hole parser/label stage is pending).
+Every spec case runs in both missing-data modes. All point §3/§4 contracts now match the untouched
+v2 bytes: point MPS, labels, duplicate requests, null cells and request order. Only the two new
+polygon cases remain in `spec_pending.yaml`, with strict reason `§10 area MPS (oracle v3)`.
+An unexpected pass is a failure until the staging reason is removed. Area-MPS needs a new versioned
+oracle, not replacement of v2's area bytes. Buffered `extract()` is compared with parsed streaming
+output over the whole corpus in spec mode (the polygon-hole parser is still pending).
 
 Case-level `checks:` fields in the imported YAMLs are oracle-tool assertions. The streaming loader
 retains but ignores them, as it does staging notes: only `case['request']` goes to the API.
