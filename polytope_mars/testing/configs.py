@@ -493,13 +493,15 @@ def fake_gribjump_config_dict(grid: str, request: dict | None = None) -> dict:
         if "hdate" in request and request["feature"]["type"] == "timeseries" and request.get("class") != "ce":
             # Oracle-only non-EFAS hindcasts use independent hdate/time axes,
             # matching from_polytope_reforecast and the streaming run grouping.
-            options["axis_config"] = (
-                [mapping for mapping in options["axis_config"] if mapping["axis_name"] not in ("date", "hdate", "time")]
-                + [
-                    {"axis_name": axis, "transformations": [{"name": "type_change", "type": "date"}]}
-                    for axis in ("date", "hdate")
-                ]
-                + [{"axis_name": "time", "transformations": [{"name": "type_change", "type": "time"}]}]
+            options["axis_config"] = [
+                mapping for mapping in options["axis_config"] if mapping["axis_name"] not in ("date", "hdate", "time")
+            ]
+            options["axis_config"].extend(
+                {"axis_name": axis, "transformations": [{"name": "type_change", "type": "date"}]}
+                for axis in ("date", "hdate")
+            )
+            options["axis_config"].append(
+                {"axis_name": "time", "transformations": [{"name": "type_change", "type": "time"}]}
             )
             options["compressed_axes_config"] += ["hdate", "time"]
     return {
