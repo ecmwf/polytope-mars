@@ -15,23 +15,26 @@ field and which grid point it really came from. Per case this checks:
 Usage: python tools/audit_golden.py [glob]   (default: all cases); add -v for per-range detail.
 """
 
+import argparse
 import glob
+import json
 import math
+import multiprocessing
+import re
 import sys
 import warnings
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
 
 warnings.filterwarnings("ignore")
 
-from polytope_mars.param_db import get_params  # noqa: E402
+from covjsonkit.param_db import get_params  # noqa: E402
+
 from polytope_mars.testing.fake_gribjump import decode_value  # noqa: E402
-from polytope_mars.testing.golden import (  # noqa: E402
-    build_fake,
-    load_case,
-    run_case_dict,
-)
+from polytope_mars.testing.golden import (build_fake, load_case,  # noqa: E402
+                                          run_case_dict)
 
 SHORTNAME = {k: v["shortname"] for k, v in get_params(SimpleNamespace(param_db="ecmwf")).items()}
 
@@ -52,6 +55,8 @@ def _times(path):
     if "time" in path:
         base += pd.Timedelta(hours=int(path["time"][:2]), minutes=int(path["time"][2:]))
     valid = base + _step_delta(path["step"]) if "step" in path else base
+    if path.get("class") in ("ce", "ef", "gf"):
+        valid -= _step_delta(path.get("anoffset", "0"))
     return base, valid
 
 
@@ -63,19 +68,27 @@ def _step_eq(meta_step, path_step):
     return _step_delta(meta_step if not isinstance(meta_step, int) else str(meta_step)) == _step_delta(path_step)
 
 
-def audit(path, verbose=False):
+def audit(path, verbose=False, outdir=None):
     name = path.split("/")[-1]
     case = load_case(path)
-    if "expect_error" in case:
-        return f"{name}: expected error ({case['expect_error']['type']}), skipped"
     fake = build_fake(case)
-    cov, _ = run_case_dict(case, fake)
+    try:
+        cov, _ = run_case_dict(case, fake)
+    except Exception as exc:
+        if outdir is None:
+            return f"{name}: ERROR {type(exc).__name__}: {exc}"
+    if outdir is not None:
+        output = outdir / f"{Path(path).stem}.covjson"
+        if not output.exists():
+            return f"{name}: no oracle output (see run-log.json)"
+        cov = json.loads(output.read_text())
     coverages = cov["coverages"]
     lines = [f"{name}: {len(coverages)} coverages"]
     bad_param = bad_time = bad_step = misaligned = 0
     indices_by_domain = {}
     for ci, c in enumerate(coverages):
         t_values = c["domain"]["axes"].get("t", {}).get("values", [])
+        composite = c["domain"]["axes"].get("composite", {})
         meta = c.get("mars:metadata", {})
         seqs = []
         for pname, rng in c["ranges"].items():
@@ -93,8 +106,16 @@ def audit(path, verbose=False):
                     continue
                 sources.add(tuple(sorted(src.items())))
                 if t_values:
-                    t = _t(t_values[i] if len(t_values) == len(rng["values"]) and len(t_values) > 1 else t_values[0])
-                    if t not in _times(src):
+                    if rng.get("axisNames") == ["t", "composite"]:
+                        ti = i // rng["shape"][1]
+                    else:
+                        ti = i if len(t_values) == len(rng["values"]) and len(t_values) > 1 else 0
+                    t = _t(t_values[ti])
+                    if t != _times(src)[1]:
+                        bad_time += 1
+                elif "t" in composite.get("coordinates", []):
+                    value = composite["values"][i][composite["coordinates"].index("t")]
+                    if _t(value) != _times(src)[1]:
                         bad_time += 1
                 if "step" in meta and "step" in src and not _step_eq(meta["step"], src["step"]):
                     bad_step += 1
@@ -106,7 +127,7 @@ def audit(path, verbose=False):
             if any(a is not None and b is not None and a != b for a, b in zip(s, known[0])) or len(s) != len(known[0]):
                 misaligned += 1
         if known and "composite" in c["domain"]["axes"]:
-            key = str(c["domain"]["axes"]["composite"]["values"])
+            key = str(c["domain"]["axes"]["composite"]["values"]) + str(len(known[0]))
             ref = indices_by_domain.setdefault(key, known[0])
             if any(a is not None and b is not None and a != b for a, b in zip(ref, known[0])):
                 misaligned += 1
@@ -117,8 +138,25 @@ def audit(path, verbose=False):
     return "\n".join(lines)
 
 
+def audit_all(args):
+    bad = 0
+    for f in sorted(glob.glob(f"tests/golden/cases/{args.pattern}.yaml")):
+        result = audit(f, verbose=args.v, outdir=args.outdir)
+        print(result, flush=True)
+        bad += bool(re.search(r"mismatches: [1-9]|ranges: [1-9]|ERROR|no oracle output", result))
+    print(f"Audit: {bad} cases with missing output or mismatches", flush=True)
+    if bad:
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "-v"]
-    pattern = args[0] if args else "*"
-    for f in sorted(glob.glob(f"tests/golden/cases/{pattern}.yaml")):
-        print(audit(f, verbose="-v" in sys.argv))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pattern", nargs="?", default="*")
+    parser.add_argument("-v", action="store_true")
+    parser.add_argument("--outdir", type=Path, help="audit saved oracle bytes (re-extract to identify fields)")
+    args = parser.parse_args()
+    # Isolate native static destructors, as in gen_oracle.py.
+    worker = multiprocessing.get_context("fork").Process(target=audit_all, args=(args,))
+    worker.start()
+    worker.join()
+    sys.exit(worker.exitcode)

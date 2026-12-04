@@ -24,13 +24,9 @@ from .features.position import Position
 from .features.shpfile import Shapefile
 from .features.timeseries import TimeSeries
 from .features.verticalprofile import VerticalProfile
-from .utils.datetimes import (
-    convert_timestamp,
-    find_step_intervals,
-    from_range_to_list_date,
-    from_range_to_list_num,
-    time_step_to_freq,
-)
+from .utils.datetimes import (convert_timestamp, find_step_intervals,
+                              from_range_to_list_date, from_range_to_list_num,
+                              time_step_to_freq)
 
 features = {
     "timeseries": TimeSeries,
