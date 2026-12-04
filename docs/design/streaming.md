@@ -58,11 +58,14 @@ dictionary, point-major levels, per-request mappings and typed labels. PointSeri
 profile tags expand in request order, including duplicates and null cells. Longitude remains compressed;
 the shared tag reader and nearest-query retagging preserve exact request membership.
 
-Spec point buffering optionally refuses a request above `max_point_buffer_bytes`, a conservative
-retained-array/output model bound. The default is unlimited; high-water timing metadata is still
-reported. Cleanup covers both point buffers and area spills on failure/abandonment. This does not
-make the point producer's earlier whole-tree get budget-bounded. Tensogram adds minimal point
-schema-2 identity metadata while retaining field-major grouping; areas and trajectories retain schema 1.
+Spec point buffering is uncapped by default, like legacy collection buffering. Operators may set
+`max_point_buffer_bytes` as a positive modeled-byte safeguard; unset/null disables refusal while
+retaining the high-water estimate and cleanup on failure/abandonment. This does not make the producer's
+earlier whole-tree get budget-bounded. Incrementally flushing each completed point coverage instead
+of holding all coverages until `end()` is the follow-up needed to bound point encoder memory.
+Combined cleanup releases both point buffers and area spill files. Tensogram adds minimal point
+schema-2 identity metadata while retaining field-major grouping; area and trajectory messages
+retain schema 1.
 
 Final v3 golden bytes are imported from the independent non-streaming oracle for all 52 cases.
 See `tests/golden/README.md`; never generate spec expected bytes from the stream.

@@ -21,8 +21,8 @@ class CovjsonEncoderConfig(ConfigModel):
     max_fragment_bytes: int = 8 * 1024 * 1024
     #: total RAM for pending area-series values; zero is disk-only (safe default)
     spill_memory_limit: int = 0
-    #: conservative retained-array/output model cap for spec point coverages (not the caller's whole-tree get)
-    max_point_buffer_bytes: int = Field(default=32 * 1024 * 1024, strict=True, gt=0)
+    #: optional operator safeguard for the spec point buffer model; None preserves uncapped behavior
+    max_point_buffer_bytes: Optional[int] = Field(default=None, strict=True, gt=0)
 
     @field_validator("spill_memory_limit", mode="before")
     @classmethod

@@ -61,10 +61,11 @@ when queries snap to one cell. Levels are point-major within one coverage per me
 `mars:pointCompositeIndices` preserves request order and duplicates; `mars:pointLabels` appears only with labels.
 Single-point series, position and vertical profiles expand point tags in request order and retain null cells.
 
-The point buffer model is reported as `timings.point_buffer_estimated_bytes_max`, even without a cap;
-arrays are released on completion/failure/consumer abandonment. Point output currently uses no disk spill:
-when an explicit point cap is set, oversize point buffers are refused. The area-unit
-`limits.memory_budget_bytes` budget is not a whole-request point budget.
+The point buffer model is reported as `timings.point_buffer_estimated_bytes_max` even with no limit; arrays
+are released on completion/failure/consumer abandonment. No point disk spill is currently used. Only an
+explicit operator limit enables refusal. The area-unit `limits.memory_budget_bytes` budget is not a
+whole-request point budget. Incrementally flushing each completed point coverage, rather than holding
+all coverages until `end()`, is the follow-up needed to bound point encoder memory.
 
 What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py` module docstring):
 
