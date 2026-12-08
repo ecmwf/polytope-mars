@@ -48,8 +48,9 @@ A coverage message adds:
 
 =========================== ===============================================================
 ``coverage``                0-based coverage index in the stream
-``part``                    0-based message index within that coverage
-``mars``                    the coverage's MARS keys (CovJSON's ``mars:metadata``)
+``mars``                    the coverage's MARS keys (CovJSON's ``mars:metadata``), plus the keys
+                            that fix its field group where CovJSON puts them on ``t`` (``step``,
+                            ``time``, ``hdate``, ...)
 ``time_values``             the coverage's time axis, as CovJSON's ``t``: ISO-8601 'Z' datetimes,
                             or the forecast steps of a trajectory
 ``levels``                  the coverage's ``levelist`` values, ``[]`` when it has none
@@ -65,13 +66,16 @@ Per-object metadata (``base[i]``) describes one tensor, always 1-D ``float64``:
 ``description``             the parameter's description (``"data"`` objects only)
 ``mars``                    ``{"param": id}`` plus ``{"levelist": level}`` when the coverage
                             has levels (``"data"`` objects only)
-``point_offset``            index, within the coverage's points, of this tensor's first value
-``n_values``                length of this tensor
+``dim_names``               ``["point"]``: the tensor's axes
+``chunk_offset``            ``[index]``: index, within the coverage's points, of the tensor's first
+                            value
 =========================== ===============================================================
 
-A consumer rebuilds a coverage by collecting the messages with one ``coverage`` value and, per
-``(name, mars.levelist)``, concatenating the tensors in ``point_offset`` order.  ``point_offset`` is 0
-and ``n_values == n_points`` unless the coverage is larger than ``max_fragment_bytes`` (below).
+A consumer rebuilds a coverage by collecting the messages with one ``coverage`` value, which are
+consecutive, and, per ``(name, mars.levelist)``, concatenating the tensors in ``chunk_offset`` order.
+``chunk_offset`` is ``[0]`` unless the coverage is larger than ``max_fragment_bytes`` (below).
+``dim_names`` and ``chunk_offset`` are tensogram-xarray's hints: ``open_datasets`` puts lat, lon and
+every field on ``point``, joins split tensors and stacks the coverages along the MARS keys that vary.
 
 Why this shape
 ==============
@@ -100,7 +104,16 @@ never exceed ``max_fragment_bytes`` and the encoder holds one message at a time.
 size -- all but the largest single fields -- are therefore exactly one message each.
 
 Configuration (``encoders.tensogram`` in the polytope-mars config): ``max_fragment_bytes``,
-``compression`` (any codec tensogram accepts, or ``none``), ``compression_level``, ``hash``.
+``compression`` (any codec tensogram accepts, or ``none``), ``compression_level``, ``hash``,
+``coordinate_packing`` (below).
+
+Quantised coordinates
+=====================
+
+With ``coordinate_packing`` (off by default), latitude and longitude of at least ``min_points`` (32)
+finite values are written with ``simple_packing`` at ``bits`` (24) and ``szip``, as GRIB 2 CCSDS packing
+(77,120 points: 1.11 MB to 0.34 MB).  The error is at most the coordinate range / 2**bits, about 3 cm
+for a 5 degree box; the values are never quantised.
 
 Media type
 ==========
@@ -116,11 +129,27 @@ from __future__ import annotations
 from typing import Any, Iterator
 
 import numpy as np
+import pandas as pd
 
-__all__ = ["DEFAULT_MAX_FRAGMENT_BYTES", "SCHEMA", "SCHEMA_VERSION", "TensogramEncoder"]
+from ..config import CoordinatePackingConfig
+from ..legacy_format import normalize_step_value
+
+__all__ = [
+    "DEFAULT_COORDINATE_PACKING",
+    "DEFAULT_MAX_FRAGMENT_BYTES",
+    "SCHEMA",
+    "SCHEMA_VERSION",
+    "TensogramEncoder",
+]
 
 #: Default upper bound on the raw bytes behind one message of :meth:`TensogramEncoder.encode_iter`.
 DEFAULT_MAX_FRAGMENT_BYTES = 8 * 1024 * 1024
+
+#: Settings of ``coordinate_packing`` it does not give (see "Quantised coordinates" above).
+DEFAULT_COORDINATE_PACKING = CoordinatePackingConfig().model_dump()
+
+#: szip parameters of GRIB 2 CCSDS packing; tensogram needs all three
+_SZIP_PARAMS = {"szip_rsi": 128, "szip_block_size": 16, "szip_flags": 8}
 
 #: Name of the message layout documented above, in every message's ``_extra_``.
 SCHEMA = "polytope-feature-extraction"
@@ -164,6 +193,20 @@ def _plain(value) -> Any:
     return str(value)
 
 
+def _mars_value(key: str, value) -> Any:
+    """A field group's path value as MARS spells it: ``step`` in hours, ``time`` as ``HHMM``."""
+    if key == "step":
+        step = normalize_step_value(value)
+        return int(step) if isinstance(step, str) and step.isdigit() else step
+    if key == "time":
+        try:
+            minutes = int(pd.Timedelta(value).total_seconds()) // 60
+        except (TypeError, ValueError):
+            return _plain(value)
+        return f"{minutes // 60:02d}{minutes % 60:02d}"
+    return _plain(value)
+
+
 class TensogramEncoder:
     """Tensogram encoder for the polytope-mars block stream (one instance per request).
 
@@ -181,6 +224,11 @@ class TensogramEncoder:
         self.compression = self.config.get("compression") or "zstd"
         self.compression_level = self.config.get("compression_level")
         self.hash = self.config.get("hash", "xxh3")
+        #: settings of the quantised coordinates, ``None`` for float64 coordinates
+        packing = self.config.get("coordinate_packing")
+        self.coordinate_packing = (
+            None if packing is None else CoordinatePackingConfig.model_validate(packing).model_dump()
+        )
         # the tensogram bindings are a compiled extension re-exported with a star import, so the
         # module object is held as Any rather than as a typed module
         self._tensogram: Any = None
@@ -188,7 +236,6 @@ class TensogramEncoder:
         self.n_coverages = 0
         self.n_messages = 0
         self._group = None
-        self._part = 0
         self._pending: list = []
         self._pending_bytes = 0
 
@@ -278,7 +325,6 @@ class TensogramEncoder:
             return
         yield from self._flush()
         self._group = group
-        self._part = 0
         self.n_coverages += 1
 
     def _write(self, name, role, param, level, values) -> Iterator[bytes]:
@@ -294,8 +340,8 @@ class TensogramEncoder:
                 "name": name,
                 "role": role,
                 "units": _COORDINATE_UNITS.get(name, self._unit.get(param, "")),
-                "point_offset": start,
-                "n_values": _plain(piece.size),
+                "dim_names": ["point"],
+                "chunk_offset": [start],
             }
             if role == "data":
                 base["description"] = self._description.get(param, "")
@@ -313,15 +359,30 @@ class TensogramEncoder:
             return
         extra = dict(self._stream_extra())
         extra["coverage"] = self.n_coverages - 1
-        extra["part"] = self._part
-        extra["mars"] = _plain(dict(group.mars_metadata))
+        extra["mars"] = _plain(self._coverage_mars(group))
         extra["time_values"] = _plain(list(group.t))
         extra["levels"] = _plain(list(group.levels))
         extra["n_points"] = _plain(group.n_points)
         objects = self._pending
-        self._part += 1
         self._reset_message()
         yield self._message(extra, objects)
+
+    def _coverage_mars(self, group) -> dict:
+        """The coverage's MARS keys, with every key that fixes its field group.
+
+        CovJSON's metadata leaves out what varies along a coverage's ``t`` (step, time, hdate, month, ...),
+        and the series layouts (time series, position, profile, trajectory) carry that of their first field
+        group.  A tensogram coverage is one field group, so it names them all: a reader such as
+        tensogram-xarray then stacks the coverages along ``mars.step``, ``mars.time``, ...  Where a
+        MultiPoint coverage's ``Forecast date`` names its run, ``date`` is not repeated.
+        """
+        mars = dict(group.mars_metadata)
+        multipoint = self._header is not None and self._header.domain_type == "MultiPoint"
+        for key, value in group.path.items():
+            if key in mars or (multipoint and key == "date" and "Forecast date" in mars):
+                continue
+            mars[key] = _mars_value(key, value)
+        return mars
 
     def _reset_message(self) -> None:
         self._pending = []
@@ -345,19 +406,35 @@ class TensogramEncoder:
         """One tensogram message from ``extra`` and ``[(base entry, array), ...]``."""
         tgm = self._library()
         meta = {"base": [base for base, _ in objects], "_extra_": extra}
-        payload = [(self._descriptor(array.size), array) for _, array in objects]
+        payload = [(self._descriptor(base, array), array) for base, array in objects]
         self.n_messages += 1
         # allow_nan: NaN is this format's missing value, and tensogram rejects non-finite values
         # unless it is told to record their positions in the frame's mask companion.
         return tgm.encode(meta, payload, hash=self.hash, allow_nan=True, allow_inf=True)
 
-    def _descriptor(self, size) -> dict:
-        desc = {"type": "ntensor", "shape": [_plain(size)], "dtype": "float64"}
+    def _descriptor(self, base: dict, array) -> dict:
+        desc = {"type": "ntensor", "shape": [_plain(array.size)], "dtype": "float64"}
+        packing = self.coordinate_packing
+        if packing is not None and self._packs(base, array):
+            # simple_packing works out the reference value and scale from the data
+            desc.update(encoding="simple_packing", sp_bits_per_value=packing["bits"])
+            if packing["compression"] == "szip":
+                desc.update(compression="szip", **_SZIP_PARAMS)
+            elif packing["compression"] != "none":
+                desc["compression"] = packing["compression"]
+            return desc
         if self.compression and self.compression != "none":
             desc["compression"] = self.compression
             if self.compression_level is not None:
                 desc[f"{self.compression}_level"] = self.compression_level
         return desc
+
+    def _packs(self, base: dict, array) -> bool:
+        """Whether ``array`` is written quantised: coordinates of enough points, all finite (NaN and inf
+        cannot be packed)."""
+        if self.coordinate_packing is None or base["role"] != "coordinate":
+            return False
+        return array.size >= self.coordinate_packing["min_points"] and bool(np.isfinite(array).all())
 
     def _library(self):
         if self._tensogram is None:

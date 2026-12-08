@@ -34,6 +34,39 @@ class CovjsonEncoderConfig(ConfigModel):
         return value
 
 
+class CoordinatePackingConfig(ConfigModel):
+    """Quantised coordinates of the tensogram encoder (``encoders.tensogram.coordinate_packing``).
+
+    Latitude and longitude are packed with tensogram's ``simple_packing`` (as GRIB 2 does) and compressed;
+    the error is at most the coordinate range / 2**bits, about 3 cm for a 5 degree box at 24 bits.  The
+    values are never quantised.
+    """
+
+    #: bits per packed value
+    bits: int = 24
+    #: codec of the packed values: ``szip`` (GRIB 2 CCSDS), or any codec tensogram accepts, or ``none``
+    compression: str = "szip"
+    #: fewest points a coordinate tensor needs to be packed; with fewer, the packing parameters in its
+    #: descriptor cost more than the packing saves (about 32 points)
+    min_points: int = 32
+
+    @model_validator(mode="after")
+    def _valid_packing(self):
+        # below 8 bits the error bound does not hold, above 52 float64 cannot hold the packed values
+        if not 8 <= self.bits <= 52:
+            raise ValueError(f"encoders.tensogram.coordinate_packing.bits must be 8 to 52, got {self.bits}")
+        # tensogram's szip takes packed samples of whole bytes, and libaec at most 32 bits
+        if self.compression == "szip" and self.bits not in (8, 16, 24, 32):
+            raise ValueError(
+                f"encoders.tensogram.coordinate_packing.bits must be 8, 16, 24 or 32 with szip, got {self.bits}"
+            )
+        if self.min_points < 1:
+            raise ValueError(
+                f"encoders.tensogram.coordinate_packing.min_points must be positive, got {self.min_points}"
+            )
+        return self
+
+
 class TensogramEncoderConfig(ConfigModel):
     """Settings of the tensogram encoder (:mod:`polytope_mars.encoders.tensogram`)."""
 
@@ -46,6 +79,8 @@ class TensogramEncoderConfig(ConfigModel):
     compression_level: Optional[int] = None
     #: integrity hash per data object (``None`` to skip hashing)
     hash: Optional[str] = "xxh3"
+    #: quantised latitude and longitude (see :class:`CoordinatePackingConfig`); ``None``: float64, like the values
+    coordinate_packing: Optional[CoordinatePackingConfig] = None
 
 
 class EncodersConfig(ConfigModel):

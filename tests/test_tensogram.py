@@ -10,6 +10,9 @@ do agree, the coverages are also compared in order, coordinate by coordinate.
 
 Tensogram stamps a timestamp and a UUID into every message's ``_reserved_`` section, so tensogram
 output is never byte-reproducible; everything here is asserted on the decoded content.
+
+The comparisons with CovJSON match points by exact coordinates, so they run with the encoder's default
+float64 coordinates; the optional quantisation (``coordinate_packing``) has its own tests below.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import pytest
 
 from polytope_mars.encoders import get_encoder
 from polytope_mars.encoders.tensogram import (  # type: ignore[import-not-found]
+    DEFAULT_COORDINATE_PACKING,
     SCHEMA,
     SCHEMA_VERSION,
     TensogramEncoder,
@@ -80,6 +84,13 @@ def covjson_of(name: str) -> dict:
         return json.loads(raw)
     except json.JSONDecodeError as exc:
         raise AssertionError(f"{folder}/{name}.covjson is not valid JSON: {exc}") from exc
+
+
+def packed(config_update: dict | None = None, **packing) -> dict:
+    """``config_update`` with ``encoders.tensogram.coordinate_packing`` set to ``packing``."""
+    update = copy.deepcopy(config_update or {})
+    update.setdefault("encoders", {}).setdefault("tensogram", {})["coordinate_packing"] = packing
+    return update
 
 
 def tensogram_bytes(name: str, config_update: dict | None = None) -> bytes:
@@ -175,32 +186,36 @@ def tensogram_coverages(msgs: list) -> list:
     """Per coverage, ``{"extra": ..., "tensors": {(name, level): array}}``, parts concatenated.
 
     This is the reassembly the format definition asks a consumer for: collect the messages of one
-    ``coverage``, then concatenate each tensor's pieces in ``point_offset`` order.
+    ``coverage``, which are consecutive, then concatenate each tensor's pieces in ``chunk_offset``
+    order.
     """
     body = [(meta, objects) for meta, objects in msgs if "coverage" in meta.extra]
     out: list = []
     pieces: dict = {}
+    seen: set = set()
     for meta, objects in body:
         index = meta.extra["coverage"]
         if not out or out[-1]["extra"]["coverage"] != index:
-            assert meta.extra["part"] == 0, f"coverage {index} does not start at part 0"
-            out.append({"extra": dict(meta.extra), "tensors": {}})
+            assert index not in seen, f"the messages of coverage {index} are not consecutive"
+            seen.add(index)
+            out.append({"extra": dict(meta.extra), "tensors": {}, "parts": 0})
             pieces = {}
-        else:
-            assert meta.extra["part"] == out[-1]["parts"], "coverage parts are not consecutive"
-        out[-1]["parts"] = meta.extra["part"] + 1
+        out[-1]["parts"] += 1
         for base, array in zip(meta.base, objects):
             _, values = array if isinstance(array, tuple) else (None, array)
+            assert base["dim_names"] == ["point"]
             key = (base["name"], _level((base.get("mars") or {}).get("levelist")))
-            pieces.setdefault(key, []).append((base["point_offset"], base["n_values"], values))
+            pieces.setdefault(key, []).append((base["chunk_offset"][0], values))
         for key, parts in pieces.items():
-            parts.sort()
+            parts.sort(key=lambda p: p[0])
             offset = 0
-            for start, count, values in parts:
+            for start, values in parts:
                 assert start == offset, f"{key}: piece at {start} follows {offset} values"
-                assert count == len(values), f"{key}: n_values {count} != tensor length {len(values)}"
-                offset += count
-            out[-1]["tensors"][key] = np.concatenate([values for _, _, values in parts])
+                offset += len(values)
+            out[-1]["tensors"][key] = np.concatenate([values for _, values in parts])
+    for coverage in out:
+        for key, values in coverage["tensors"].items():
+            assert len(values) == coverage["extra"]["n_points"], f"{key}: {len(values)} points"
     return out
 
 
@@ -380,7 +395,7 @@ def test_a_fragment_bound_splits_the_tensors_without_changing_the_data(bound):
         payload = sum(array.nbytes for _, array in objects)
         assert payload <= bound, f"message payload {payload} over the bound {bound}"
         for base, (_, array) in zip(meta.base, objects):
-            assert base["n_values"] <= bound // 8
+            assert array.size <= bound // 8
 
     coverages = tensogram_coverages(msgs)
     assert max(c["parts"] for c in coverages) > 1, "the bound did not split anything"
@@ -404,3 +419,168 @@ def test_the_data_does_not_depend_on_how_many_groups_one_call_fetches(name):
     expected = covjson_records(covjson_of(name))
     for update in (one, everything):
         assert_same_records(expected, tensogram_records(decode(name, update)))
+
+
+# -- quantised coordinates ----------------------------------------------------------------------------------------
+
+
+def _coordinate_objects(msgs: list) -> list:
+    """``[(base entry, descriptor, array), ...]`` of every coordinate object of a stream."""
+    return [
+        (base, desc, array)
+        for meta, objects in msgs
+        for base, (desc, array) in zip(meta.base, objects)
+        if base["role"] == "coordinate"
+    ]
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_quantised_coordinates_are_within_the_packing_error_and_the_values_are_unchanged(name):
+    exact = tensogram_coverages(decode(name))
+    quantised = tensogram_coverages(decode(name, packed()))
+    assert len(quantised) == len(exact)
+    for got, expected in zip(quantised, exact):
+        assert got["extra"] == expected["extra"]
+        assert got["tensors"].keys() == expected["tensors"].keys()
+        for key, values in expected["tensors"].items():
+            if key in (LATITUDE, LONGITUDE):
+                bound = max(float(np.ptp(values)) / 2 ** DEFAULT_COORDINATE_PACKING["bits"], 1e-12)
+                assert np.max(np.abs(got["tensors"][key] - values)) <= bound, key
+            else:
+                np.testing.assert_array_equal(got["tensors"][key], values)
+
+
+def test_coordinates_are_float64_by_default():
+    msgs = decode("efas_polygon_fc")  # 114 points per coverage
+    assert {(d.encoding, d.compression) for _, d, _ in _coordinate_objects(msgs)} == {("none", "zstd")}
+
+
+def test_only_the_coordinates_are_packed():
+    msgs = decode("efas_polygon_fc", packed())
+    coordinates = _coordinate_objects(msgs)
+    assert coordinates
+    for _, desc, array in coordinates:
+        assert (desc.encoding, desc.compression) == ("simple_packing", "szip")
+        assert desc.params["sp_bits_per_value"] == DEFAULT_COORDINATE_PACKING["bits"]
+        assert array.dtype == np.float64
+    for meta, objects in msgs:
+        for base, (desc, _) in zip(meta.base, objects):
+            if base["role"] == "data":
+                assert (desc.encoding, desc.compression) == ("none", "zstd")
+
+
+@pytest.mark.parametrize(
+    "packing, encoding",
+    [
+        ({"bits": 16}, (16, "szip")),
+        ({"bits": 32}, (32, "szip")),
+        ({"bits": 20, "compression": "zstd"}, (20, "zstd")),
+        ({"bits": 20, "compression": "none"}, (20, "none")),
+    ],
+)
+def test_the_coordinate_packing_is_configurable(packing, encoding):
+    msgs = decode("efas_polygon_fc", packed(**packing))
+    assert {(d.params["sp_bits_per_value"], d.compression) for _, d, _ in _coordinate_objects(msgs)} == {encoding}
+
+
+@pytest.mark.parametrize("min_points, encoding", [(114, "simple_packing"), (115, "none")])
+def test_tensors_below_min_points_are_not_packed(min_points, encoding):
+    msgs = decode("efas_polygon_fc", packed(min_points=min_points))  # 114 points per coverage
+    assert {d.encoding for _, d, _ in _coordinate_objects(msgs)} == {encoding}
+
+
+@pytest.mark.parametrize(
+    "packing, message",
+    [
+        ({"bits": 20}, "must be 8, 16, 24 or 32 with szip"),
+        ({"bits": 7, "compression": "zstd"}, "must be 8 to 52"),
+        ({"bits": 53, "compression": "zstd"}, "must be 8 to 52"),
+        ({"min_points": 0}, "min_points must be positive"),
+    ],
+)
+def test_invalid_coordinate_packing_is_refused(packing, message):
+    with pytest.raises(ValueError, match=message):
+        decode("efas_bbox_multiparam", packed(**packing))
+    with pytest.raises(ValueError, match=message):
+        get_encoder("tensogram", {"tensogram": {"coordinate_packing": packing}})
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        np.array([]),
+        np.array([46.0]),
+        np.linspace(46, 47, DEFAULT_COORDINATE_PACKING["min_points"] - 1),
+        np.full(40, np.nan),
+        np.full(40, np.inf),
+    ],
+    ids=["empty", "one point", "too few points", "nan", "inf"],
+)
+def test_coordinates_that_cannot_be_packed_are_written_as_float64(values):
+    desc = TensogramEncoder({"coordinate_packing": {}})._descriptor({"role": "coordinate"}, values)
+    assert "encoding" not in desc
+    assert desc["compression"] == "zstd"
+
+
+def test_identical_coordinates_are_packed_exactly():
+    """A constant tensor (a trajectory along a meridian, say) packs to its reference value."""
+    values = np.full(DEFAULT_COORDINATE_PACKING["min_points"], 47.123456789)
+    desc = TensogramEncoder({"coordinate_packing": {}})._descriptor({"role": "coordinate"}, values)
+    assert desc["encoding"] == "simple_packing"
+    meta, objects = tensogram.decode(tensogram.encode({"base": [{}]}, [(desc, values)]))
+    np.testing.assert_allclose(objects[0][1], values, rtol=0, atol=1e-12)
+
+
+def test_small_coordinate_tensors_are_not_made_larger_by_packing():
+    """The default ``min_points`` is where packing pays off: below it the packing parameters cost more."""
+    rng = np.random.default_rng(0)
+
+    def size(values, packing):
+        desc = TensogramEncoder({"coordinate_packing": packing})._descriptor({"role": "coordinate"}, values)
+        return len(tensogram.encode({"base": [{}]}, [(desc, values)], hash="xxh3"))
+
+    n_min = DEFAULT_COORDINATE_PACKING["min_points"]
+    for n in (n_min, 4 * n_min):
+        values = np.sort(46 + 2 * rng.random(n))
+        assert size(values, {}) <= size(values, None), n
+
+
+# -- every coverage names its field group ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["o1280_timeseries_steps", "cdt_timeseries", "efcl_timeseries_hdate", "clmn_timeseries", "cdt_position"],
+)
+def test_a_time_series_coverage_names_its_own_time(name):
+    """A tensogram coverage is one field group: its ``mars`` holds the step, time, hdate or month CovJSON puts on ``t``."""
+    coverages = tensogram_coverages(decode(name))
+    identities = [repr(sorted(c["extra"]["mars"].items())) for c in coverages]
+    assert len(set(identities)) == len(coverages), "two coverages carry the same MARS keys"
+
+
+def test_the_step_is_in_hours_and_the_time_in_hhmm():
+    coverages = tensogram_coverages(decode("o1280_timeseries_steps"))
+    assert [c["extra"]["mars"]["step"] for c in coverages][:3] == [0, 1, 2]
+    times = {c["extra"]["mars"]["time"] for c in tensogram_coverages(decode("cdt_position"))}
+    assert times == {"0000", "0600", "1200"}
+
+
+@pytest.mark.parametrize(
+    "name, dims",
+    [
+        ("o1280_timeseries_steps", {"mars.step", "point"}),
+        ("cdt_timeseries", {"mars.date", "mars.time", "point"}),
+        ("clmn_timeseries", {"mars.year", "mars.month", "point"}),
+        ("o1280_verticalprofile", {"mars.levelist", "point"}),
+        ("o1280_trajectory", {"point"}),
+        ("cdt_polygon_single_param", {"mars.date", "mars.time", "point"}),
+        ("efcl_bbox_hdate", {"mars.hdate", "mars.step", "point"}),
+    ],
+)
+def test_tensogram_xarray_stacks_the_coverages_along_their_mars_keys(name, dims, tmp_path):
+    tensogram_xarray = pytest.importorskip("tensogram_xarray")
+    path = tmp_path / "result.tgm"
+    path.write_bytes(tensogram_bytes(name))
+    (ds,) = tensogram_xarray.open_datasets(str(path))
+    assert set(ds.sizes) == dims
