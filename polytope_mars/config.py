@@ -79,8 +79,23 @@ class TensogramEncoderConfig(ConfigModel):
     compression_level: Optional[int] = None
     #: integrity hash per data object (``None`` to skip hashing)
     hash: Optional[str] = "xxh3"
+    #: several consecutive coverages with the same points per message, their coordinates written once
+    #: (schema version 2); ``False``: one coverage per message (schema version 1)
+    share_coordinates: bool = False
+    #: one (level, point) tensor per parameter and coverage, with a ``level`` coordinate, instead of one tensor
+    #: per level (fewer, larger objects for vertical profiles and other requests on many levels)
+    stack_levels: bool = False
+    #: one (step, ...) tensor per parameter for the steps of a message (needs ``share_coordinates``, as only then
+    #: a message holds several steps)
+    stack_steps: bool = False
     #: quantised latitude and longitude (see :class:`CoordinatePackingConfig`); ``None``: float64, like the values
     coordinate_packing: Optional[CoordinatePackingConfig] = None
+
+    @model_validator(mode="after")
+    def _steps_need_shared_coordinates(self):
+        if self.stack_steps and not self.share_coordinates:
+            raise ValueError("encoders.tensogram.stack_steps needs encoders.tensogram.share_coordinates")
+        return self
 
 
 class EncodersConfig(ConfigModel):
