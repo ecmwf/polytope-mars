@@ -130,3 +130,7 @@ The returned values will be:
 
 
 ## Optional Fields
+
+The polygon feature does not support `labels`: a request with a `labels` key is rejected with
+`ValueError: labels are not supported for polygon features`. Labels are available for the `timeseries`, `position`
+and `verticalprofile` features only.

@@ -255,11 +255,12 @@ The full table of fixed defects, with the case that pins each, is in
 
 ### Feature labels
 
-The optional `labels` of `timeseries`, `position`, `verticalprofile` and `polygon` features are validated as before (a
-list of unique strings or integers, one per point or polygon; `ValueError` otherwise, and for any other feature type)
-and the shapes handed to polytope carry them as tags. **The streaming output does not use them yet**: it does not read
-the tags, so a request with `labels` gives the same output as one without, and the uncompressed-longitude setting that
-labels needed (`Feature.uncompressed_axes`) is not applied by the streaming extraction.
+The optional `labels` of `timeseries`, `position` and `verticalprofile` features are validated as before (a list of
+unique strings or integers, one per point; `ValueError` otherwise) and the shapes handed to polytope carry them as
+tags. Labels are for point features only: every other feature type, `polygon` included, rejects them with
+`ValueError: labels are not supported for <type> features`. **The streaming output does not use them yet**: it does not
+read the tags, so a request with `labels` gives the same output as one without, and the uncompressed-longitude setting
+that labels needed (`Feature.uncompressed_axes`) is not applied by the streaming extraction.
 
 ## Required versions
 
