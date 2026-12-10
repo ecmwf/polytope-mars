@@ -311,6 +311,15 @@ class BlockExtractor:
     # -- main loop -------------------------------------------------------------------------------------
 
     def stream(self, t_start: float) -> Iterator[bytes]:
+        """Own encoder resources for the lifetime of this generator."""
+        try:
+            yield from self._stream(t_start)
+        finally:
+            close = getattr(self.encoder, "close", None)
+            if close is not None:
+                close()
+
+    def _stream(self, t_start: float) -> Iterator[bytes]:
         timings = self.pm.timings
         enc_seconds = 0.0
 
@@ -366,7 +375,25 @@ class BlockExtractor:
                 if data:
                     yield from release()
                     yield data
-        last = emit(self.encoder.end)
+        end_iter = getattr(self.encoder, "end_iter", None)
+        if end_iter is None:
+            last = emit(self.encoder.end)
+            yield from release()
+            if last:
+                yield last
+        else:
+            fragments = end_iter()
+            while True:
+                t0 = time.perf_counter()
+                try:
+                    data = next(fragments)
+                except StopIteration:
+                    enc_seconds += time.perf_counter() - t0
+                    break
+                enc_seconds += time.perf_counter() - t0
+                if data:
+                    yield from release()
+                    yield data
 
         c = self.counters
         timings["get_ms"] = round(c.get_seconds * 1000, 3)
@@ -387,6 +414,9 @@ class BlockExtractor:
             timings[f"units_get_{name}"] = count
         timings["get_ms_max"] = round(c.get_seconds_max * 1000, 3)
         timings["buffered_fields_max"] = c.buffered_fields_max
+        point_buffer_max = getattr(self.encoder, "point_buffer_estimated_bytes_max", None)
+        if point_buffer_max is not None:
+            timings["point_buffer_estimated_bytes_max"] = point_buffer_max
         timings["max_rss_bytes"] = max_rss_bytes()
         n_cov = getattr(self.encoder, "n_coverages", None)
         timings["n_coverages"] = n_cov if n_cov is not None else c.n_groups
@@ -410,16 +440,14 @@ class BlockExtractor:
             " ".join(f"{name}={count}" for name, count in c.get_buckets.items()),
             timings["encode_ms"],
         )
-        # a request without data: the opening bytes and the closing ones make the whole document
         yield from release()
-        if last:
-            yield last
 
     def _slice(self):
         """``(api, tree)``: the datacube, the sliced request tree.  Nothing is prepared yet."""
         from polytope_feature.polytope import Polytope, Request
 
-        shapes = self.pm._create_base_shapes(self.request, self.feature_type)
+        spec_hindcast = self.header.layout == "spec" and "hdate" in self.request
+        shapes = self.pm._create_base_shapes(self.request, self.feature_type, separate_datetime=spec_hindcast)
         shapes.extend(self.feature.get_shapes())
         preq = Request(*shapes)
 
@@ -428,6 +456,14 @@ class BlockExtractor:
             raise NotImplementedError(f"Datacube type '{self.conf.datacube.type}' not found")
         handle = self.pm.datacube_factory() if self.pm.datacube_factory is not None else self.pm._default_gribjump()
         options = self.conf.options.model_dump()
+        if spec_hindcast:
+            options["axis_config"] = [
+                mapping for mapping in options["axis_config"] if mapping["axis_name"] not in ("date", "hdate", "time")
+            ]
+            options["axis_config"].extend(
+                {"axis_name": axis, "transformations": [{"name": "type_change", "type": kind}]}
+                for axis, kind in (("date", "date"), ("hdate", "date"), ("time", "time"))
+            )
         # polytope-feature gives every spatial sub-tree of a prepared tree one array-backed node
         # (:mod:`polytope_mars.spatial_node`), which every tree reader here expects: the gribjump index ranges
         # come from one sort of the whole field's indexes (hundreds instead of hundreds of thousands on
@@ -488,7 +524,8 @@ class BlockExtractor:
     def _plan(self, tree):
         """``(info, plan, groups)``: the field groups of ``tree`` in legacy coverage order."""
         info = analyse_tree(tree)
-        plan = make_plan(info, self.feature_type, self.header.domain_type, self.role, self.request)
+        kwargs = {"policy": self.header.output_policy} if self.header.output_policy is not None else {}
+        plan = make_plan(info, self.feature_type, self.header.domain_type, self.role, self.request, **kwargs)
         groups = plan.groups()
         logger.debug("%s: %d field groups planned", self.pm.id, len(groups))
         return info, plan, groups
@@ -515,6 +552,7 @@ class BlockExtractor:
             levels=tuple(plan.level_out(lev) for lev in g.levels),
             n_points=n_points,
             mars_metadata=g.mars_metadata,
+            series_key=plan.coverage_key(g) if hasattr(plan, "coverage_key") else (),
         )
 
     def _node_tag_ids(self, node):

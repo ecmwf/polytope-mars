@@ -1,4 +1,4 @@
-"""Compact tags follow prepared coordinates without changing either encoder's output."""
+"""Compact tags follow prepared coordinates; legacy CovJSON bytes and TGM numeric data stay stable."""
 
 import copy
 import time
@@ -138,9 +138,19 @@ def test_inventory_and_tags_flow_to_both_encoders_without_affecting_bytes(kind, 
         left, right = list(tgm.iter_messages(payload)), list(tgm.iter_messages(other_payload))
         assert len(left) == len(right)
         for (lm, lo), (rm, ro) in zip(left, right):
-            assert {k: v for k, v in lm.items() if k != "_reserved_"} == {
-                k: v for k, v in rm.items() if k != "_reserved_"
-            }
+            left_meta = copy.deepcopy({k: v for k, v in lm.items() if k != "_reserved_"})
+            right_meta = copy.deepcopy({k: v for k, v in rm.items() if k != "_reserved_"})
+            if kind != "polygon":
+                for key in ("point_inventory", "point_tag_sets"):
+                    lv = left_meta.pop(key, None)
+                    rv = right_meta.pop(key, None)
+                    if key == "point_inventory" and lv is not None:
+                        assert lv == [[0, "a"], [1, 2]]
+                        assert rv == [[0, None], [1, None]]
+                    if key == "point_tag_sets" and lv is not None:
+                        assert {tuple(tag) for tags in lv for tag in tags} == {(0, "a"), (1, 2)}
+                        assert {tuple(tag) for tags in rv for tag in tags} == {(0, None), (1, None)}
+            assert left_meta == right_meta
             assert len(lo) == len(ro)
             for a, b in zip(lo, ro):
                 if isinstance(a, tuple):

@@ -4,6 +4,10 @@ An encoder turns the block stream of one request (:mod:`polytope_mars.blocks`) i
 Encoders are implemented structurally (no subclassing needed), e.g. ``covjsonkit.stream.CovjsonStreamEncoder``.
 One encoder instance encodes exactly one request: ``begin`` once, ``encode_iter`` per block, ``end`` once.
 Any of them may yield or return ``b""``.
+
+Optional capabilities are discovered structurally: ``end_iter()`` fragments finalization and
+``close()`` releases storage on every exit (including generator abandonment).
+Existing field-major encoders need not provide them.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ class Encoder(Protocol):
     file_extension: str
 
     def begin(self, header: RequestHeader) -> bytes:
+        """Open the document."""
         ...
 
     def encode_iter(self, block: Block) -> Iterator[bytes]:
@@ -37,4 +42,5 @@ class Encoder(Protocol):
         ...
 
     def end(self) -> bytes:
+        """Close the document (buffered convenience for fragmented finalization)."""
         ...

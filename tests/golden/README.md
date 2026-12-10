@@ -11,6 +11,36 @@ Cases with `fixes: [n, ...]` (legacy defects fixed, numbered in the table below)
 `DataNotFound` like the remote gribjump; every case also runs with the fake's `missing_mode="empty"` (empty
 results for missing fields, which is how the oracle was generated) and must give the same bytes.
 
+## Layout policies and the spec oracle
+
+The server default of `encoders.covjson.layout` is **legacy**; a request selects the other layout with
+`"layout": "spec" | "legacy"` inside its `feature` dict. Historical tests pass `encoders.covjson.layout: legacy`
+explicitly (also the default of the `testing.golden` convenience runner); spec tests pass
+`encoders.covjson.layout: spec` explicitly. The historical 80 comparisons and their files are unchanged; the
+16 `spec_*` additions have no historical expectation and are explicitly skipped in legacy mode, rather than
+creating invented old oracle bytes.
+
+`expected_spec/` is imported from an independent non-streaming oracle. To refresh it:
+
+```sh
+python -m pytest tests/golden --collect-only --golden-spec-import /path/to/oracle-out
+```
+
+The import verifies `provenance.json` and `SHA256SUMS`, writes only `expected_spec/`, and refuses
+historical expectation destinations. It never calls streaming or regenerates spec bytes.
+See `expected_spec/README.md` for the harness and covjsonkit commits.
+
+Every spec case runs in both missing-data modes against the imported documents. Point features carry
+point-major MultiPointSeries mappings, labels and request identities; area features (bounding box, polygon,
+circle, frame, shapefile) are plain `MultiPoint` documents in the spec layout, as in the layout contract before
+area series. `spec_pending.yaml` is empty once all byte comparisons pass; any future pending entry must have an
+explicit strict reason. `extract()` and `extract_stream()` are byte-compared across the whole corpus.
+
+Case-level `checks:` fields in the imported YAMLs are oracle-tool assertions. The streaming loader
+retains but ignores them, as it does staging notes: only `case['request']` goes to the API.
+Layout is chosen by server config (or the request's `feature.layout`), never recorded in a case's request.
+
+
 ## Oracle
 
 The expected bytes were generated with the versions the deployed fe-worker pins

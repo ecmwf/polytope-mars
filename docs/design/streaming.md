@@ -31,6 +31,49 @@ The extraction loop knows nothing about output formats and the encoders know not
 at the **block IR** (`polytope_mars/blocks.py`): plain data objects, so that an encoder in another package
 (covjsonkit) can consume them structurally without importing polytope-mars.
 
+## Output policy
+
+The API resolves the layout once into an immutable `OutputPolicy` and passes it in
+`RequestHeader.output_policy` to the planner, with the same layout explicitly passed to covjsonkit. The
+layout is the request's `feature.layout` (`"spec"` or `"legacy"`) when present, else the server option
+`encoders.covjson.layout`, whose default is `legacy`. `feature.layout` is popped from the feature dictionary
+in `PolytopeMars._prepare_extraction` before any feature class parses it, and validated there (anything but
+the two strings is a `ValueError`); a top-level `layout` key is refused. Historical producers without a
+policy retain `legacy`.
+`RequestHeader.include_z` records actual vertical presence, not the number of levels. The header's
+`layout` property exposes the resolved selection structurally without a covjsonkit import of PM.
+Tensogram always selects the historical physical/time plan, independently of this CovJSON option.
+
+The legacy Plan classes and `legacy_format.py` retain their formatting/grouping contract. Spec Plan
+variants share physical group enumeration but use the scalar helpers in `spec_format.py`, valid UTC
+times, normalized anoffset metadata, and distinct hdate+time run references. Spec hindcasts use
+request-local independent date/hdate/time axis options; legacy slicing options do not change.
+
+In the spec layout area features keep the `MultiPoint` domain of the legacy plan: one streamed coverage per
+physical field group (no `MultiPointSeries`, no `extra.series_kind`), formatted with the spec scalar helpers.
+`RequestHeader.include_z` is true when the request has a `levelist` or the feature has a `levelist` axis of its
+own (`spec_format.include_vertical(request, feature)`: 3-D bounding box or circle, trajectory with levels).
+
+Spec timeseries selects point `MultiPointSeries` from the requested identity count, not unique snapped
+cells, and sets `extra.series_kind = "point"`. Its plan keeps levels together on the whole-tree point
+extraction route. Covjsonkit assembles each logical member/run with a canonical lat/lon-sorted cell
+dictionary, point-major levels, per-request mappings and typed labels. PointSeries/position/vertical-
+profile tags expand in request order, including duplicates and null cells. Longitude remains compressed;
+the shared tag reader and nearest-query retagging preserve exact request membership.
+
+Spec point buffering is uncapped by default, like legacy collection buffering. Operators may set
+`max_point_buffer_bytes` as a positive modeled-byte safeguard; unset/null disables refusal while
+retaining the high-water estimate and cleanup on failure/abandonment. This does not make the producer's
+earlier whole-tree get budget-bounded. Incrementally flushing each completed point coverage instead
+of holding all coverages until `end()` is the follow-up needed to bound point encoder memory.
+Cleanup releases the point buffers on completion, failure and abandonment. Tensogram adds minimal point
+schema-2 identity metadata while retaining field-major grouping; area and trajectory messages
+retain schema 1.
+
+Spec golden bytes are imported from an independent non-streaming oracle, never generated from the stream.
+See `tests/golden/README.md`.
+
+
 ## The block IR (`polytope_mars/blocks.py`)
 
 All classes are frozen dataclasses.
@@ -41,7 +84,7 @@ All classes are frozen dataclasses.
 | field | meaning |
 | --- | --- |
 | `feature_type` | the request's feature type (`boundingbox`, `polygon`, `timeseries`, ...) |
-| `domain_type` | `"MultiPoint"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
+| `domain_type` | `"MultiPoint"`, spec point `"MultiPointSeries"`, `"PointSeries"`, `"VerticalProfile"` or `"Trajectory"` |
 | `time_axis` | which group-path key feeds the `t` axis: `"date"`, `"hdate"`, `"step"` or `"month"` |
 | `parameters` | tuple of `ParamInfo(id, shortname, name, unit, description)` in emission order |
 | `mars_metadata` | request keys common to all coverages, insertion order kept |
@@ -54,12 +97,14 @@ All classes are frozen dataclasses.
 MARS keys), `t` (ISO-8601 `Z` datetimes for the coverage `t` axis, computed by polytope-mars), `params` (param ids of
 the group in emission order), `levels` (levelist values, `()` when none), `n_points` (points per (param, level)) and
 `mars_metadata` (per-coverage metadata exactly as the legacy encoders produced it).
+Point series carry `series_key=()` by default: the spec point plan supplies raw run/member/extra-axis identity
+without consulting serialized metadata.
 
 **`CoordsBlock(group, lat, lon, tag_ids=None)`** — the group's coordinates, two float64 arrays of `n_points`.
 Optional int32 `tag_ids` has exactly one entry per coordinate pair and indexes `header.tag_sets`. It is read in
 prepared coordinate order, concatenated/remapped across spatial nodes. Uniform ids are broadcast views rather
-than a Python tag object per point. Existing CovJSON and tensogram writers ignore these fields; this plumbing
-does not enable label output or change coverage order.
+than a Python tag object per point. Spec point writers use them for request identity/mapping. Tensogram
+schema 2 serializes point tags; area Tensogram and legacy CovJSON retain their union output.
 
 **`ValuesBlock(group, param, level, values)`** — one field: float64 array of `n_points`, NaN where missing; `level`
 is one of `group.levels`, or `None` when `levels == ()`.
@@ -90,6 +135,10 @@ on one latitude row, and both HEALPix and octahedral grids (point features only)
 compression is retained; `feature.uncompressed_axes()` is not needed for these cases with current polytope.
 Prepared-tree accounting includes tag-id arrays, non-empty tag tables/labels and the request's remapped ids,
 deduplicating shared backing buffers and table objects. It remains a storage measure, not total process RSS.
+
+The extraction generator owns the encoder's optional `close()` in `finally`, including on cancellation, and
+finalizes through the optional `end_iter()` when the encoder has one; encoders lacking these optional
+capabilities retain the old protocol.
 
 ## The encoder interface (`polytope_mars/encoders/base.py`)
 

@@ -1,0 +1,42 @@
+description: 3-D bounding box whose levels are given in the feature axes only
+grid: octahedral_1280
+request:
+  class: od
+  stream: enfo
+  type: pf
+  levtype: pl
+  expver: '0001'
+  domain: g
+  date: '20240101'
+  time: '0000'
+  param: '130'
+  step: '0'
+  number: '1'
+  feature:
+    type: boundingbox
+    points:
+    - - 51.0
+      - 0.0
+      - 500
+    - - 51.5
+      - 0.5
+      - 850
+    axes: [latitude, longitude, levelist]
+fake:
+  axes:
+    class: [od]
+    stream: [enfo]
+    type: [pf]
+    levtype: [pl]
+    expver: ['0001']
+    domain: [g]
+    date: ['20240101']
+    time: ['0000']
+    param: ['130']
+    step: ['0']
+    number: ['1']
+    levelist: ['500', '850']
+checks:
+  domainType: MultiPoint
+  coverages: 1
+  z: true

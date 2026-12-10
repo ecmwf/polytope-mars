@@ -21,19 +21,18 @@ case: ``pytest tests/golden --golden-regen`` (or ``GOLDEN_REGEN=1``) rewrites ``
 """
 
 import builtins
+import json
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-from polytope_mars.testing.golden import (
-    build_fake,
-    load_case,
-    run_case_stream,
-)
+from polytope_mars.testing.golden import build_fake, load_case, run_case, run_case_stream
 
 HERE = Path(__file__).parent
 CASES = sorted((HERE / "cases").glob("*.yaml"))
+SPEC_PENDING = yaml.safe_load((HERE / "spec_pending.yaml").read_text())
 
 
 def _first_difference(actual: bytes, expected: bytes) -> str:
@@ -61,11 +60,13 @@ def test_golden(case_path, golden_regen):
         err = case["expect_error"]
         exc_type = getattr(builtins, err["type"])
         with pytest.raises(exc_type, match=re.escape(err.get("match", ""))):
-            run(case)
+            run(case, config_update={"encoders": {"covjson": {"layout": "legacy"}}})
         assert not path.exists(), f"{path.name} exists for a case that expects an error"
         return
 
-    actual = run(case)
+    if case_path.stem.startswith("spec_"):
+        pytest.skip("v2-only case has no historical legacy expectation")
+    actual = run(case, config_update={"encoders": {"covjson": {"layout": "legacy"}}})
     if golden_regen and case.get("fixes"):
         path.parent.mkdir(exist_ok=True)
         path.write_bytes(actual)
@@ -79,7 +80,11 @@ def test_golden(case_path, golden_regen):
 def test_golden_with_empty_results_for_missing_fields(case_path):
     """The DataNotFound fallbacks reproduce exactly what empty gribjump results give."""
     case = load_case(case_path)
-    actual = run_case_stream(case, build_fake(case, missing_mode="empty"))
+    if case_path.stem.startswith("spec_"):
+        pytest.skip("v2-only case has no historical legacy expectation")
+    actual = run_case_stream(
+        case, build_fake(case, missing_mode="empty"), {"encoders": {"covjson": {"layout": "legacy"}}}
+    )
     expected = expected_path(case_path, case).read_bytes()
     assert actual == expected, _first_difference(actual, expected)
 
@@ -93,3 +98,33 @@ def test_fixed_cases_differ_from_oracle(case_path):
         assert "legacy_error" in load_case(case_path), "fixed case without oracle bytes must record legacy_error"
         return
     assert fixed.exists() and fixed.read_bytes() != oracle.read_bytes()
+
+
+def _spec_cases():
+    for path in CASES:
+        case = load_case(path)
+        reason = case.get("spec_pending") or SPEC_PENDING.get(path.stem)
+        marks = [pytest.mark.xfail(reason=reason, strict=True)] if reason else []
+        yield pytest.param(path, id=path.stem, marks=marks)
+
+
+@pytest.mark.parametrize("case_path", list(_spec_cases()))
+@pytest.mark.parametrize("missing_mode", ["raise", "empty"])
+def test_spec_golden(case_path, missing_mode):
+    """Targets are imported from the non-streaming oracle, never regenerated here."""
+    case = load_case(case_path)
+    config = {"encoders": {"covjson": {"layout": "spec"}}}
+    actual = run_case_stream(case, build_fake(case, missing_mode), config)
+    expected = (HERE / "expected_spec" / f"{case_path.stem}.covjson").read_bytes()
+    assert actual == expected, _first_difference(actual, expected)
+
+
+@pytest.mark.parametrize("case_path", CASES, ids=lambda p: p.stem)
+@pytest.mark.parametrize("missing_mode", ["raise", "empty"])
+def test_spec_buffered_equals_stream(case_path, missing_mode):
+    case = load_case(case_path)
+    config = {"encoders": {"covjson": {"layout": "spec"}}}
+    streamed = run_case_stream(case, build_fake(case, missing_mode), config)
+    buffered = run_case(case, build_fake(case, missing_mode), config)
+    assert json.loads(buffered) == json.loads(streamed)
+    assert buffered == streamed

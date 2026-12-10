@@ -12,7 +12,8 @@ integers, `null` means "off" or "use the derived value" where stated.
 ```json
 {
     "encoders": {
-        "covjson": {"param_db": "ecmwf", "max_fragment_bytes": 8388608},
+        "covjson": {"param_db": "ecmwf", "layout": "legacy", "max_fragment_bytes": 8388608,
+                    "max_point_buffer_bytes": null},
         "tensogram": {"max_fragment_bytes": 8388608, "compression": "zstd", "compression_level": null, "hash": "xxh3"}
     },
     "limits": {
@@ -34,7 +35,20 @@ default), `encoders.tensogram` configures `"format": "tensogram"` (`polytope_mar
 | key | type | default | unit | what it does | when to change it |
 | --- | --- | --- | --- | --- | --- |
 | `param_db` | string | `"ecmwf"` | name | The parameter database that parameter ids, short names, long names and units are read from (covjsonkit's `data/<param_db>/`). `"ecmwf"` and `"dwd"` exist. An unknown name raises `Invalid param_db name` or `Unknown param_db`. | When serving DWD data. Note that `param_db` is also used to resolve parameter names for every format, not only CovJSON. |
+| `layout` | `"legacy"` or `"spec"` | `"legacy"` | policy | The server default of the CovJSON compatibility switch, applied once to both coverage planning and serialization. `spec` uses longitude-first tuples, x/y/(z) axes, split reference systems, scalar ranges and valid UTC times (reference + step − anoffset for classes ce/ef/gf); non-EFAS hindcasts use hdate + time as their run reference; area features are plain `MultiPoint`. `legacy` preserves the previous streaming bytes, including its time/metadata and grouping rules. A request overrides it with `"layout": "spec" \| "legacy"` inside its `feature` dictionary (a top-level `layout` key is refused). | Set `spec` when most clients want the spec layout; individual clients can ask for either per request. Tensogram planning and output are unaffected. |
 | `max_fragment_bytes` | integer, > 0 | `8388608` (8 MiB, covjsonkit's `DEFAULT_MAX_FRAGMENT_BYTES`) | bytes | Upper bound on the size of the **array text** (coordinates and values) of each piece the CovJSON encoder yields for a block of a *streamed* domain (`MultiPoint`, and `Trajectory` over `hdate`); a piece always holds at least one point. Also the `fragment_bytes` term of the memory sizing: the planner reserves **twice** this value out of `limits.memory_budget_bytes`. | Lower it to bound the encoder's array text more tightly (it buys the planner back room for larger extraction units); raise it for fewer, larger pieces. Rarely needed. |
+| `max_point_buffer_bytes` | integer, > 0, or `null` | `null` (unlimited) | modeled bytes | Optional refusal bound on the conservative retained-array/output model for spec point `PointSeries`, `VerticalProfile` and point `MultiPointSeries`. Includes coordinate/tag/index state, per-request scaffolding, retained values and Python/JSON expansion. Legacy, area `MultiPoint` CovJSON (which streams and is never buffered) and Tensogram are not capped by this setting. | Set a measured deployment limit to refuse oversize point buffers before first output. The earlier whole-tree extraction allocation is **not** budget-bounded by it; it is not an RSS limit. |
+
+Spec point timeseries automatically use MultiPointSeries for more than one **requested identity**, even
+when queries snap to one cell. Levels are point-major within one coverage per member/run. Coverage-level
+`mars:pointCompositeIndices` preserves request order and duplicates; `mars:pointLabels` appears only with labels.
+Single-point series, position and vertical profiles expand point tags in request order and retain null cells.
+
+The point buffer model is reported as `timings.point_buffer_estimated_bytes_max` even with no limit; arrays
+are released on completion/failure/consumer abandonment. No point disk spill is currently used. Only an
+explicit operator limit enables refusal. The extraction-unit `limits.memory_budget_bytes` budget is not a
+whole-request point budget. Incrementally flushing each completed point coverage, rather than holding
+all coverages until `end()`, is the follow-up needed to bound point encoder memory.
 
 What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py` module docstring):
 
@@ -42,7 +56,7 @@ What `max_fragment_bytes` does **not** bound (covjsonkit, `covjsonkit/stream.py`
   coverage with its metadata and `t` axis, range headers and closers, and the closing `referencing` and
   `parameters` (typically a few hundred bytes, more with long metadata);
 * a streamed coverage with several levels keeps the coordinates of its group until its values start;
-* the **buffered domains** (`PointSeries`, `VerticalProfile` and `Trajectory` other than over `hdate`: i.e.
+* the **buffered domains** (`PointSeries`, `VerticalProfile` and `Trajectory` other than over `hdate`, and in the spec layout the point `MultiPointSeries`: i.e.
   time series, position, vertical profile and most trajectories) keep every coverage, arrays included, and are
   written whole by the encoder's `end()` call, so the value has no effect on them;
 * a value smaller than the text of one point is exceeded by one point per piece, and the arrays of the blocks
@@ -63,6 +77,12 @@ Used only when the request has `"format": "tensogram"`; the `tensogram` package 
 | `compression` | string | `"zstd"` | codec name | Compression tensogram applies to every data object. Any codec tensogram accepts, or `"none"` to store the float64 values raw. | `"none"` when the consumer cannot decompress, or to trade size for CPU. |
 | `compression_level` | integer or `null` | `null` | codec level | Level for codecs that take one; `null` uses the codec's own default. | When tuning size against CPU. |
 | `hash` | string or `null` | `"xxh3"` | algorithm | Integrity hash tensogram stores per data object. `null` skips hashing. | `null` to save a little CPU if the transport already guarantees integrity. |
+
+Point features use Tensogram schema 2: typed `point_inventory` in the header, compact `point_tag_ids`
+parallel to each latitude tensor fragment (using `point_offset`), and `point_tag_sets` in the trailer.
+Numeric fields remain field-major float64 and labels are never float tensors. Identity metadata and
+the inventory/table are not bounded by the numeric fragment limit. This schema is independent of
+the CovJSON layout option; trajectories and areas retain schema 1.
 
 ## `limits`
 

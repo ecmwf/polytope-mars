@@ -1,0 +1,3 @@
+# All 51 spec cases match exact bytes in both missing-data modes.
+# Future unsupported cases must add explicit strict reasons, never intermediate fixtures.
+{}

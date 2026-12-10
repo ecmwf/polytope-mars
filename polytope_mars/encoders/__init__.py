@@ -12,7 +12,9 @@ __all__ = ["Block", "Encoder", "get_encoder", "supported_formats"]
 def _covjson(config) -> Encoder:
     from covjsonkit.stream import CovjsonStreamEncoder
 
-    return CovjsonStreamEncoder(config)
+    config = dict(config)
+    layout = config.pop("layout", "legacy")
+    return CovjsonStreamEncoder(config, layout=layout)
 
 
 def _tensogram(config) -> Encoder:
@@ -50,10 +52,13 @@ def _format_config(config, fmt: str):
     return dict(section) if isinstance(section, dict) else {}
 
 
-def get_encoder(format: str, config=None) -> Encoder:
+def get_encoder(format: str, config=None, *, layout=None) -> Encoder:
     """A new encoder for ``format`` configured from ``config`` (a PolytopeMarsConfig, its ``encoders``
     section as a dict, or None).  Unknown formats raise ``ValueError``."""
     factory = _REGISTRY.get(format) if isinstance(format, str) else None
     if factory is None:
         raise ValueError(f"Unsupported output format {format!r}; supported formats: {', '.join(supported_formats())}")
-    return factory(_format_config(config, format))
+    section = _format_config(config, format)
+    if format == "covjson" and layout is not None:
+        section["layout"] = layout
+    return factory(section)

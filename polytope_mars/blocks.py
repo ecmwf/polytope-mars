@@ -53,11 +53,19 @@ class RequestHeader:
     referencing_coordinates: tuple[str, ...]
     #: encoder-specific knobs (e.g. legacy variant selection); see ``polytope_mars.extract``
     extra: dict = field(default_factory=dict)
+    #: resolved once by the API; absent on historical block producers
+    output_policy: Any = None
+    #: actual vertical-axis presence (not the number of levels)
+    include_z: bool = False
     #: Request-local, append-only table; each CoordsBlock's ids address entries already present.
     #: Finalized incrementally, not necessarily complete at encoder.begin(). Encoders may ignore it.
     tag_sets: list[frozenset] = field(default_factory=list)
     #: (request index, optional user label) of each requested point, labelled or not; point features only.
     request_inventory: tuple[tuple[int, Any], ...] = ()
+
+    @property
+    def layout(self):
+        return self.output_policy.layout if self.output_policy is not None else "legacy"
 
 
 @dataclass(frozen=True)
@@ -78,6 +86,8 @@ class FieldGroup:
     n_points: int
     #: per-coverage mars:metadata exactly as legacy produced it (keys + order)
     mars_metadata: dict[str, Any]
+    #: Raw logical point-series identity, independent of display metadata and instant time.
+    series_key: tuple = ()
 
 
 @dataclass(frozen=True)

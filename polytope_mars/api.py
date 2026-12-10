@@ -33,6 +33,13 @@ from .limits import (
     tree_byte_limit,
 )
 from .param_db import get_param_ids
+from .spec_format import (
+    LAYOUTS,
+    LEGACY,
+    anoffset_value,
+    include_vertical,
+    resolve_policy,
+)
 from .utils.datetimes import convert_timestamp, find_step_intervals, time_step_to_freq
 
 features = {
@@ -149,11 +156,22 @@ class PolytopeMars:
         # expect a "feature" key in the request
         try:
             feature_config = request.pop("feature")
-            feature_config_copy = feature_config.copy()
         except KeyError:
             raise KeyError("Request does not contain a 'feature' keyword")
 
+        # Per-request CovJSON layout: taken out of the feature dict before any feature class parses it.
+        if not isinstance(feature_config, dict):
+            raise ValueError("The 'feature' must be a dictionary")
+        layout = None
+        if "layout" in feature_config:
+            layout = feature_config.pop("layout")
+            if not isinstance(layout, str) or layout not in LAYOUTS:
+                raise ValueError(f"feature.layout must be 'legacy' or 'spec', got {layout!r}")
+        feature_config_copy = feature_config.copy()
+
         output_format = request.pop("format", "covjson")
+        if "layout" in request:
+            raise ValueError("CovJSON layout is a feature option (feature.layout), not a top-level request key")
 
         # get feature type
         try:
@@ -199,14 +217,17 @@ class PolytopeMars:
 
         request = feature.parse(request, feature_config_copy)
 
-        role = time_axis_role(request, feature_type)
-        header = self._build_header(request, feature_type, feature, role)
-        encoder = get_encoder(output_format, self.conf)
+        policy = resolve_policy(layout or self.conf.encoders.covjson.layout, output_format)
+        if policy.spec and "anoffset" in request:
+            anoffset_value(request["anoffset"])
+        role = time_axis_role(request, feature_type, policy)
+        header = self._build_header(request, feature_type, feature, role, policy)
+        encoder = get_encoder(output_format, self.conf, layout=policy.layout)
         self._check_points_per_field(request, feature)
         self._check_tree_bytes(request, feature)
         return BlockExtractor(self, request, feature_type, feature, role, header, encoder)
 
-    def _build_header(self, request, feature_type, feature, role) -> RequestHeader:
+    def _build_header(self, request, feature_type, feature, role, policy=LEGACY) -> RequestHeader:
         """RequestHeader from the parsed request alone (no datacube access)."""
         param_db = self.conf.encoders.covjson.param_db
         ids = []
@@ -229,18 +250,29 @@ class PolytopeMars:
         extra = {}
         if probe is TimeSeriesReforecastPlan and request.get("stream") == "efas":
             extra["pointseries_order"] = "series_major"
+        coordinates = referencing_coordinates(domain_type, feature_type, role)
+        include_z = include_vertical(request, feature)
+        if policy.spec:
+            coordinates = (("t",) if domain_type == "Trajectory" else ()) + ("x", "y")
+            if include_z:
+                coordinates += ("z",)
         inventory = ()
         if feature_type in ("timeseries", "position", "verticalprofile"):
             labels = feature.labels if feature.labels is not None else [None] * len(feature.points)
             inventory = tuple(enumerate(labels))
+        if policy.spec and feature_type == "timeseries" and len(inventory) > 1:
+            domain_type = "MultiPointSeries"
+            extra["series_kind"] = "point"
         return RequestHeader(
             feature_type=feature_type,
             domain_type=domain_type,
             time_axis=role,
             parameters=build_parameters(ids, param_db),
             mars_metadata=mars_metadata,
-            referencing_coordinates=referencing_coordinates(domain_type, feature_type, role),
+            referencing_coordinates=coordinates,
             extra=extra,
+            output_policy=policy,
+            include_z=include_z,
             request_inventory=inventory,
         )
 
@@ -289,7 +321,7 @@ class PolytopeMars:
     def _default_gribjump():
         return gj.GribJump()
 
-    def _create_base_shapes(self, request: dict, feature_type) -> List[shapes.Shape]:
+    def _create_base_shapes(self, request: dict, feature_type, *, separate_datetime=False) -> List[shapes.Shape]:
         base_shapes = []
 
         # climate-dt / class=ng: date and time are independent axes for every feature type.
@@ -419,7 +451,7 @@ class PolytopeMars:
             # Spans, times become their own Select), mirroring the climate-dt
             # date/time handling: the datacube axes are separate, so the shapes
             # select them separately.
-            separate_datetime = request.get("class") == "ce"
+            separate_datetime = separate_datetime or request.get("class") == "ce"
 
             # When the time axis is month or year, there is no "date" key in
             # the request – "time" may also be absent.  Only pop "time" when it

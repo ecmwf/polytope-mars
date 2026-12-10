@@ -1,0 +1,32 @@
+description: labels same cell
+grid: efas_local_regular
+request:
+  class: ce
+  stream: efas
+  type: fc
+  levtype: sfc
+  expver: '0001'
+  origin: ecmf
+  domain: g
+  model: lisflood
+  date: '20240101'
+  time: '0000'
+  param: '240023'
+  step: 6/12/18
+  feature:
+    type: timeseries
+    points:
+    - - 50.741666666668
+      - 7.108333333331
+    - - 50.741766666668
+      - 7.108433333331
+    time_axis: step
+    labels:
+    - first
+    - second
+checks:
+  domainType: MultiPointSeries
+  coverages: 1
+  mapping:
+  - 0
+  - 0

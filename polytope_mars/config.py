@@ -1,8 +1,8 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from conflator import ConfigModel
 from polytope_feature.options import Config
-from pydantic import ConfigDict, field_validator, model_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 
 
 class DatacubeConfig(ConfigModel):
@@ -14,9 +14,13 @@ class DatacubeConfig(ConfigModel):
 class CovjsonEncoderConfig(ConfigModel):
     #: name of the parameter database (``covjsonkit/data/<param_db>``)
     param_db: str = "ecmwf"
+    #: server default CovJSON layout; a request overrides it with ``feature.layout``
+    layout: Literal["legacy", "spec"] = "legacy"
     #: upper bound on the array text (coordinates/values) of one fragment of a streamed covjson domain
     #: (covjsonkit's ``DEFAULT_MAX_FRAGMENT_BYTES``); also the ``fragment_bytes`` term of the unit sizing (twice this value)
     max_fragment_bytes: int = 8 * 1024 * 1024
+    #: optional operator safeguard for the spec point buffer model; None preserves uncapped behavior
+    max_point_buffer_bytes: Optional[int] = Field(default=None, strict=True, gt=0)
 
     @field_validator("max_fragment_bytes", mode="before")
     @classmethod
