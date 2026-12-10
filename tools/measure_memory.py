@@ -98,23 +98,23 @@ SCENARIOS = {
     "slice_o1280_europe_bbox": (
         "slice",
         "octahedral_1280",
-        {**OD, "date": "20240101", "time": "0000", "step": "0", "param": "167", "feature": bbox([[72, -25], [34, 45]])},
+        {**OD, "date": "20240101", "time": "0000", "step": "0", "param": "167", "feature": bbox([[34, -25], [72, 45]])},
     ),
     "slice_efas_danube_bbox": (
         "slice",
         "efas_local_regular",
-        {**EFAS, "step": "6", "param": "240023", "feature": bbox([[50.25, 8.15], [42.08, 29.73]])},
+        {**EFAS, "step": "6", "param": "240023", "feature": bbox([[42.08, 8.15], [50.25, 29.73]])},
     ),
     # -- get: bare datacube.get, 4 fields per tree --------------------------------------------
     "get_local_regular": (
         "get",
         "efas_local_regular",
-        {**EFAS, "step": "6/12", "param": "240023/240024", "feature": bbox([[50.25, 8.15], [42.08, 29.73]])},
+        {**EFAS, "step": "6/12", "param": "240023/240024", "feature": bbox([[42.08, 8.15], [50.25, 29.73]])},
     ),
     "get_healpix_nested": (
         "get",
         "healpix_1024",
-        {**CDT, "date": "20200101", "time": "0000/1200", "param": "167/165", "feature": bbox([[55, -10], [35, 30]])},
+        {**CDT, "date": "20200101", "time": "0000/1200", "param": "167/165", "feature": bbox([[35, -10], [55, 30]])},
     ),
     "get_octahedral": (
         "get",
@@ -125,28 +125,28 @@ SCENARIOS = {
             "time": "0000",
             "step": "0/6",
             "param": "167/165",
-            "feature": bbox([[72, -25], [34, 45]]),
+            "feature": bbox([[34, -25], [72, 45]]),
         },
     ),
     # -- e2e: extract + json.dumps + encode ---------------------------------------------
     "e2e_efas_switzerland_40steps": (
         "e2e",
         "efas_local_regular",
-        {**EFAS, "step": "6/to/240/by/6", "param": "240023", "feature": bbox([[47.80, 5.95], [45.82, 10.47]])},
+        {**EFAS, "step": "6/to/240/by/6", "param": "240023", "feature": bbox([[45.82, 5.95], [47.80, 10.47]])},
     ),
     "e2e_healpix1024_bbox_24h": (
         "e2e",
         "healpix_1024",
-        {**CDT, "date": "20200101", "time": "0000/to/2300", "param": "167", "feature": bbox([[50, 0], [39.5, 10.5]])},
+        {**CDT, "date": "20200101", "time": "0000/to/2300", "param": "167", "feature": bbox([[39.5, 0], [50, 10.5]])},
     ),
 }
 
 #: the climate-dt Europe box that was OOM-killed on LUMI at 24 hourly fields (~480k HEALPix points)
-EUROPE_BBOX = bbox([[72, -25], [34, 45]])
+EUROPE_BBOX = bbox([[34, -25], [72, 45]])
 #: half of EUROPE_BBOX (~240k HEALPix-1024 points), to show the range ratio does not depend on size
-EUROPE_BBOX_NARROW = bbox([[72, -25], [34, 10]])
-DANUBE_BBOX = bbox([[50.25, 8.15], [42.08, 29.73]])
-GLOBAL_BBOX = bbox([[90, -180], [-90, 180]])
+EUROPE_BBOX_NARROW = bbox([[34, -25], [72, 10]])
+DANUBE_BBOX = bbox([[42.08, 8.15], [50.25, 29.73]])
+GLOBAL_BBOX = bbox([[-90, -180], [90, 180]])
 #: the Volga catchment of the EFAS ensemble request that was OOM-killed: 18 vertices, ~610k
 #: EFAS points, the largest EFAS forecast request in the corpus (4 params x 50 members x 60 steps)
 VOLGA_POLYGON = {
@@ -213,7 +213,7 @@ RANGE_SCENARIOS = {
     "ranges_efas_danube_bbox": ("efas_local_regular", efas(DANUBE_BBOX)),
     "ranges_efas_volga_polygon": ("efas_local_regular", efas(VOLGA_POLYGON)),
     "ranges_efas_switzerland_polygon": ("efas_local_regular", efas(SWITZERLAND_POLYGON)),
-    "ranges_efas_whole_domain_bbox": ("efas_local_regular", efas(bbox([[72.24, -25.24], [22.76, 50.24]]))),
+    "ranges_efas_whole_domain_bbox": ("efas_local_regular", efas(bbox([[22.76, -25.24], [72.24, 50.24]]))),
 }
 
 #: calibration of ``limits.bytes_per_value``: one unit of n
@@ -284,7 +284,7 @@ CALIBRATE_SCENARIOS = {
     if calibrate_request(CALIBRATE_SHAPES[shape], n) is not None
 }
 
-DANUBE_10_STEPS = {**EFAS, "step": "6/to/60/by/6", "param": "240023", "feature": bbox([[50.25, 8.15], [42.08, 29.73]])}
+DANUBE_10_STEPS = {**EFAS, "step": "6/to/60/by/6", "param": "240023", "feature": DANUBE_BBOX}
 # -- stream: extract_stream, output discarded; (kind, grid, request, memory_budget_bytes)
 #: the climate-dt HEALPix Europe box x 24 hourly fields (the request that was OOM-killed on LUMI)
 #: and the EFAS Danube box x 40 steps
@@ -337,7 +337,7 @@ CDT_YEAR_POLYGON = {
 }
 #: whole-world and whole-domain single fields: the largest requests a deployment serves
 WHOLE_WORLD_HEALPIX = {**CDT, "date": "20200101", "time": "0000", "param": "167", "feature": GLOBAL_BBOX}
-EFAS_WHOLE_DOMAIN = {**EFAS, "step": "6", "param": "240023", "feature": bbox([[72.24, -25.24], [22.76, 50.24]])}
+EFAS_WHOLE_DOMAIN = {**EFAS, "step": "6", "param": "240023", "feature": bbox([[22.76, -25.24], [72.24, 50.24]])}
 #: the same domain with four parameters of the ensemble: one coverage too large for one call at 1.5 GiB,
 #: fetched one field per call
 EFAS_WHOLE_DOMAIN_4_PARAMS = {
@@ -351,7 +351,7 @@ EFAS_WHOLE_DOMAIN_4_PARAMS = {
 #: the same rectangle as a bounding box: a box keeps climate-dt's merged date/time axis, which puts
 #: every hour in its own branch -- 8,760 spatial sub-trees of one field each, the shape that pays most
 #: for the fold's arrays
-CDT_YEAR_BBOX = bbox([[42.93374856181829, 0.014869101089765205], [40.465083525508696, 3.3855298642355875]])
+CDT_YEAR_BBOX = bbox([[40.465083525508696, 0.014869101089765205], [42.93374856181829, 3.3855298642355875]])
 
 
 def dates_from(n_days: int) -> list:
