@@ -78,8 +78,9 @@ Used only when the request has `"format": "tensogram"`; the `tensogram` package 
 | `compression_level` | integer or `null` | `null` | codec level | Level for codecs that take one; `null` uses the codec's own default. | When tuning size against CPU. |
 | `hash` | string or `null` | `"xxh3"` | algorithm | Integrity hash tensogram stores per data object. `null` skips hashing. | `null` to save a little CPU if the transport already guarantees integrity. |
 
-Point features use Tensogram schema 2: typed `point_inventory` in the header, compact `point_tag_ids`
-parallel to each latitude tensor fragment (using `point_offset`), and `point_tag_sets` in the trailer.
+Point features use Tensogram schema 3: typed `point_inventory` and the complete `point_tag_sets`
+table in the header, with compact `point_tag_ids` parallel to each latitude tensor fragment
+(using `point_offset`). Unlike schema 2, readers can resolve these ids without reading the trailer.
 Numeric fields remain field-major float64 and labels are never float tensors. Identity metadata and
 the inventory/table are not bounded by the numeric fragment limit. This schema is independent of
 the CovJSON layout option; trajectories and areas retain schema 1.

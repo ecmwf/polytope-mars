@@ -1,4 +1,4 @@
-"""Point MPS/identity integration and Tensogram schema-2 reconstruction."""
+"""Point MPS/identity integration and Tensogram schema-3 reconstruction."""
 
 import json
 from pathlib import Path
@@ -64,10 +64,12 @@ def test_tensogram_reconstructs_duplicate_label_and_null_series(name, limit):
     messages = list(tgm.iter_messages(raw))
     inventory = messages[0][0].extra["point_inventory"]
     assert inventory == [[i, label] for i, label in enumerate(case["request"]["feature"].get("labels", [None] * 2))]
-    assert messages[0][0].extra["schema_version"] == 2
-    table = messages[-1][0].extra["point_tag_sets"]
+    assert messages[0][0].extra["schema_version"] == 3
+    table = messages[0][0].extra["point_tag_sets"]
+    assert "point_tag_sets" not in messages[-1][0].extra
     groups = {}
-    for meta, arrays in messages:
+    # Reconstruct without consulting the trailer.
+    for meta, arrays in messages[1:-1]:
         if "coverage" not in meta.extra:
             continue
         group = groups.setdefault(meta.extra["coverage"], {"ids": {}, "values": {}})
@@ -104,3 +106,35 @@ def test_default_or_null_limit_preserves_uncapped_point_behavior(setting):
     assert ext.encoder.max_point_buffer_bytes is None
     assert b"".join(ext.stream(0)) == (GOLDEN / "expected_spec/spec_mps_levels_members.covjson").read_bytes()
     assert pm.timings["point_buffer_estimated_bytes_max"] > 0
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["spec_labels_same_cell", "spec_position_labels", "spec_verticalprofile_labels"],
+)
+@pytest.mark.parametrize("missing", [False, True])
+def test_tensogram_first_chunk_has_complete_point_table(name, missing):
+    tgm = pytest.importorskip("tensogram")
+    case = load_case(GOLDEN / f"cases/{name}.yaml")
+    case["request"]["format"] = "tensogram"
+    fake = build_fake(case)
+    if missing:
+        fake.missing = [{}]
+    pm, request = make_polytope_mars(case, fake)
+    ext = pm._prepare_extraction(request)
+    stream = ext.stream(0)
+    header, objects = next(tgm.iter_messages(next(stream)))
+    assert not objects
+    table = header.extra["point_tag_sets"]
+    assert table
+    assert table == [sorted(map(list, tags)) for tags in ext.header.tag_sets]
+    rest = list(tgm.iter_messages(b"".join(stream)))
+    assert table == [sorted(map(list, tags)) for tags in ext.header.tag_sets]
+    assert "point_tag_sets" not in rest[-1][0].extra
+    for meta, _ in rest:
+        for base in meta.base:
+            for tag_id in base.get("point_tag_ids", []):
+                assert 0 <= tag_id < len(table)
+    if missing:
+        assert len(rest) == 1
+        assert rest[0][0].extra["n_coverages"] == 0

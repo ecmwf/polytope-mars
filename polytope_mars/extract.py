@@ -2,10 +2,10 @@
 
 Per request (:meth:`BlockExtractor.stream`):
 
-1. the :class:`~polytope_mars.blocks.RequestHeader` is built from the parsed request alone and the
-   encoder's ``begin()`` bytes are yielded before any datacube work;
+1. the :class:`~polytope_mars.blocks.RequestHeader` is built from the parsed request alone;
 2. the datacube is created, the request sliced once and ``FDBDatacube.prepare`` puts the tree into its
-   final point order;
+   final point order. Point features call ``encoder.begin()`` only after preparation, so their tag
+   table is complete. Opening bytes are held until the first data for every feature;
 3. :mod:`polytope_mars.coverage_plan` enumerates the field groups in legacy coverage order;
 4. MultiPoint groups are extracted one *unit* at a time: the largest run of consecutive
    groups that fits ``limits.memory_budget_bytes`` in one ``datacube.get`` with param/levelist and the
@@ -336,7 +336,8 @@ class BlockExtractor:
         # has been fetched: the slice and the first gribjump call do not count against the output's
         # inactivity timeout, and a request refused before any data (its tree too large, a field too
         # large) or failing in its first call ends without an output to discard.
-        held = emit(self.encoder.begin, self.header)
+        point_feature = self.feature_type in ("timeseries", "position", "verticalprofile")
+        held = None if point_feature else emit(self.encoder.begin, self.header)
 
         def release() -> Iterator[bytes]:
             nonlocal held
@@ -356,6 +357,8 @@ class BlockExtractor:
             source = self._multipoint_source(datacube, tree)
         else:
             tree = self._prepare(datacube, tree)
+            if point_feature:
+                held = emit(self.encoder.begin, self.header)
             info, plan, groups = self._plan(tree)
             source = self._whole_tree_blocks(datacube, tree, info, plan, groups)
 
