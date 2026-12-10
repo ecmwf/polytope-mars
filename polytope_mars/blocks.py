@@ -53,6 +53,11 @@ class RequestHeader:
     referencing_coordinates: tuple[str, ...]
     #: encoder-specific knobs (e.g. legacy variant selection); see ``polytope_mars.extract``
     extra: dict = field(default_factory=dict)
+    #: Request-local, append-only table; each CoordsBlock's ids address entries already present.
+    #: Finalized incrementally, not necessarily complete at encoder.begin(). Encoders may ignore it.
+    tag_sets: list[frozenset] = field(default_factory=list)
+    #: (request index, optional user label) of each requested point, labelled or not; point features only.
+    request_inventory: tuple[tuple[int, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -82,6 +87,15 @@ class CoordsBlock:
     lat: np.ndarray
     #: float64 [n]
     lon: np.ndarray
+    #: Optional int32 [n], indexing RequestHeader.tag_sets in exactly lat/lon order.
+    tag_ids: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.tag_ids is not None:
+            if self.tag_ids.ndim != 1 or len(self.tag_ids) != len(self.lat) or len(self.lat) != len(self.lon):
+                raise ValueError("Coordinate tag ids must have one entry per latitude/longitude pair")
+            if not np.issubdtype(self.tag_ids.dtype, np.integer):
+                raise ValueError("Coordinate tag ids must be integers")
 
 
 @dataclass(frozen=True)
