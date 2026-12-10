@@ -53,12 +53,12 @@ times, normalized anoffset metadata, and distinct hdate+time run references. Spe
 request-local independent date/hdate/time axis options; legacy slicing options do not change.
 
 In the spec layout area features keep the `MultiPoint` domain of the legacy plan: one streamed coverage per
-physical field group (no `MultiPointSeries`, no `extra.series_kind`), formatted with the spec scalar helpers.
+physical field group (no `MultiPointSeries`), formatted with the spec scalar helpers.
 `RequestHeader.include_z` is true when the request has a `levelist` or the feature has a `levelist` axis of its
 own (`spec_format.include_vertical(request, feature)`: 3-D bounding box or circle, trajectory with levels).
 
 Spec timeseries selects point `MultiPointSeries` from the requested identity count, not unique snapped
-cells, and sets `extra.series_kind = "point"`. Its plan keeps levels together on the whole-tree point
+cells. Its plan keeps levels together on the whole-tree point
 extraction route. Covjsonkit assembles each logical member/run with a canonical lat/lon-sorted cell
 dictionary, point-major levels, per-request mappings and typed labels. PointSeries/position/vertical-
 profile tags expand in request order, including duplicates and null cells. Longitude remains compressed;

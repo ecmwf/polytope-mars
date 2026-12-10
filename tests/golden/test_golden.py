@@ -28,7 +28,12 @@ from pathlib import Path
 import pytest
 import yaml
 
-from polytope_mars.testing.golden import build_fake, load_case, run_case, run_case_stream
+from polytope_mars.testing.golden import (
+    build_fake,
+    load_case,
+    run_case,
+    run_case_stream,
+)
 
 HERE = Path(__file__).parent
 CASES = sorted((HERE / "cases").glob("*.yaml"))

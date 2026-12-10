@@ -262,7 +262,6 @@ class PolytopeMars:
             inventory = tuple(enumerate(labels))
         if policy.spec and feature_type == "timeseries" and len(inventory) > 1:
             domain_type = "MultiPointSeries"
-            extra["series_kind"] = "point"
         return RequestHeader(
             feature_type=feature_type,
             domain_type=domain_type,

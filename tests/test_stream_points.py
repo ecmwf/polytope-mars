@@ -8,7 +8,12 @@ import pytest
 from pydantic import ValidationError
 
 from polytope_mars.config import CovjsonEncoderConfig
-from polytope_mars.testing.golden import build_fake, load_case, make_polytope_mars, run_case_stream
+from polytope_mars.testing.golden import (
+    build_fake,
+    load_case,
+    make_polytope_mars,
+    run_case_stream,
+)
 
 GOLDEN = Path(__file__).parent / "golden"
 
