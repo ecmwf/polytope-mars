@@ -47,7 +47,7 @@ All classes are frozen dataclasses.
 | `mars_metadata` | request keys common to all coverages, insertion order kept |
 | `referencing_coordinates` | coordinate names of the collection's reference system and of every coverage's composite axis |
 | `extra` | encoder-specific knobs (e.g. `{"pointseries_order": "series_major"}` for EFAS timeseries) |
-| `request_inventory` | optional tuple of `(request index, label or None)` for point features and polygons, including unlabelled requests |
+| `request_inventory` | optional tuple of `(request index, label or None)` for point features, including unlabelled requests |
 | `tag_sets` | request-local append-only list of immutable tag sets; coordinate blocks index entries already present, but the table need not be complete at `begin()` |
 
 **`FieldGroup`** — one output coverage (for MultiPoint domains): `index` (0-based emission order), `path` (group-fixed
@@ -86,7 +86,7 @@ coverage series for point features.
 The tag reader (`spatial_node.point_tags`) uses per-point tables/accessors, never the node's union of tags.
 Nearest queries are registered with their individual tags, matching `Polytope.retrieve`, so the backend can
 retag the resolved cells correctly. Compression parity tests cover same-cell duplicates, neighbouring cells
-on one latitude row, both HEALPix and octahedral grids, and overlapping/holed polygon selections. Longitude
+on one latitude row, and both HEALPix and octahedral grids (point features only). Longitude
 compression is retained; `feature.uncompressed_axes()` is not needed for these cases with current polytope.
 Prepared-tree accounting includes tag-id arrays, non-empty tag tables/labels and the request's remapped ids,
 deduplicating shared backing buffers and table objects. It remains a storage measure, not total process RSS.

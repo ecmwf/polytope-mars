@@ -230,9 +230,8 @@ class PolytopeMars:
         if probe is TimeSeriesReforecastPlan and request.get("stream") == "efas":
             extra["pointseries_order"] = "series_major"
         inventory = ()
-        if feature_type in ("timeseries", "position", "verticalprofile", "polygon"):
-            units = feature.shape if feature_type == "polygon" else feature.points
-            labels = feature.labels if feature.labels is not None else [None] * len(units)
+        if feature_type in ("timeseries", "position", "verticalprofile"):
+            labels = feature.labels if feature.labels is not None else [None] * len(feature.points)
             inventory = tuple(enumerate(labels))
         return RequestHeader(
             feature_type=feature_type,

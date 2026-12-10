@@ -56,7 +56,7 @@ class RequestHeader:
     #: Request-local, append-only table; each CoordsBlock's ids address entries already present.
     #: Finalized incrementally, not necessarily complete at encoder.begin(). Encoders may ignore it.
     tag_sets: list[frozenset] = field(default_factory=list)
-    #: (request index, optional user label), including unlabelled requested points/polygons.
+    #: (request index, optional user label) of each requested point, labelled or not; point features only.
     request_inventory: tuple[tuple[int, Any], ...] = ()
 
 

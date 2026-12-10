@@ -7,7 +7,6 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
-from polytope_feature import shapes
 from polytope_feature.datacube.tensor_index_tree import BulkMergedTensorIndexNode
 
 from polytope_mars import spatial_node
@@ -18,9 +17,6 @@ from polytope_mars.testing.configs import fake_gribjump_config_dict
 from polytope_mars.testing.golden import load_case, make_polytope_mars
 
 GOLDEN = Path(__file__).parent / "golden" / "cases"
-OUTER = [[40, 10], [40, 12], [42, 12], [42, 10]]
-HOLE = [[40.5, 10.5], [41.5, 10.5], [41.5, 11.5], [40.5, 11.5]]
-OTHER = [[41, 11], [41, 13], [43, 13], [43, 11]]
 
 
 def case(grid, feature=None):
@@ -94,33 +90,6 @@ def test_nearest_compression_parity_and_exact_request_tags(grid, labelled, kind)
     assert compressed == {first: frozenset([(0, labels[0]), (1, labels[1])]), second: frozenset([(2, labels[2])])}
 
 
-@pytest.mark.parametrize("grid", ["octahedral_1280", "healpix_1024"])
-@pytest.mark.parametrize("holes", [False, True])
-def test_overlapping_polygons_compression_parity(grid, holes):
-    c = case(grid, {"type": "polygon", "shape": [OUTER, OTHER], "labels": ["shore", "overlap"]})
-    results = []
-    for uncompressed in (False, True):
-        ext = extractor(c, uncompressed)
-        if holes:
-            # Native shape fixture only: do not enable #124's unmerged request parser on this branch.
-            ext.feature.get_shapes = lambda: [
-                shapes.Union(
-                    ["latitude", "longitude"],
-                    shapes.PolygonWithHoles(["latitude", "longitude"], OUTER, [HOLE], tag=(0, "shore")),
-                    shapes.Polygon(["latitude", "longitude"], OTHER, tag=(1, "overlap")),
-                )
-            ]
-        results.append(pairs(prepared(ext)))
-    assert results[0] == results[1]
-    assert any(tags == {(0, "shore"), (1, "overlap")} for tags in results[0].values())
-    if holes:
-        assert all(
-            (0, "shore") not in tags
-            for (lat, lon), tags in results[0].items()
-            if 40.5 < lat < 41.5 and 10.5 < lon < 11.5
-        )
-
-
 class Spy:
     def __init__(self, encoder):
         self.encoder = encoder
@@ -134,16 +103,12 @@ class Spy:
         return self.encoder.encode_iter(block)
 
 
-@pytest.mark.parametrize("kind", ["timeseries", "position", "verticalprofile", "polygon"])
+@pytest.mark.parametrize("kind", ["timeseries", "position", "verticalprofile"])
 @pytest.mark.parametrize("output_format", ["covjson", "tensogram"])
 def test_inventory_and_tags_flow_to_both_encoders_without_affecting_bytes(kind, output_format):
-    feature = {"type": kind, "labels": ["a", 2]}
-    if kind == "polygon":
-        feature["shape"] = [OUTER, OTHER]
-    else:
-        feature["points"] = [[40, 10], [40, 11]]
-        if kind == "timeseries":
-            feature["time_axis"] = "step"
+    feature = {"type": kind, "labels": ["a", 2], "points": [[40, 10], [40, 11]]}
+    if kind == "timeseries":
+        feature["time_axis"] = "step"
     c = case("octahedral_1280", feature)
     c["request"]["format"] = output_format
     ext = extractor(c)
@@ -184,6 +149,20 @@ def test_inventory_and_tags_flow_to_both_encoders_without_affecting_bytes(kind, 
                     a, b = a[1], b[1]
                 np.testing.assert_array_equal(a, b)
     assert unlabelled.header.request_inventory == ((0, None), (1, None))
+
+
+@pytest.mark.parametrize("name", ["cdt_polygon_sfc", "efas_polygon_fc"])
+def test_polygon_requests_build_no_inventory_and_carry_no_tags(name):
+    """Polygons carry no labels or tags: no inventory, no tag ids, and the golden bytes are unchanged."""
+    c = load_case(GOLDEN / f"{name}.yaml")
+    ext = make_polytope_mars(c)[0]._prepare_extraction(c["request"])
+    spy = ext.encoder = Spy(ext.encoder)
+    payload = b"".join(ext.stream(time.perf_counter()))
+    assert ext.header.request_inventory == ()
+    assert ext.header.tag_sets == []
+    coords = [block for block in spy.blocks if isinstance(block, CoordsBlock)]
+    assert coords and all(block.tag_ids is None for block in coords)
+    assert payload == (GOLDEN.parent / "expected" / f"{name}.covjson").read_bytes()
 
 
 def test_group_tag_ids_remap_and_concatenate_in_coordinate_order(monkeypatch):
@@ -251,21 +230,30 @@ def test_tree_bytes_count_tag_arrays_tables_and_shared_storage_once():
     assert spatial_node.tree_summary(root, tag_arrays=[node.tag_ids], tag_sets=node.tag_sets)[2] == size
 
 
-def test_per_field_fallback_keeps_polygon_coordinate_tags(monkeypatch):
-    from polytope_mars.sizing import UnitSizing
+def test_tag_storage_is_charged_against_the_tree_limit():
+    """Tag ids, tables and labels are part of ``tree_bytes``, so a request near the limit can be refused."""
+    feature = {"type": "position", "points": [[40, 10], [40, 11]], "labels": ["a" * 200, "b" * 200]}
+    c = case("octahedral_1280", feature)
+    pm, request = make_polytope_mars(c)
+    pm.extract(request)
+    labelled = pm.timings["tree_bytes"]
 
-    c = case("octahedral_1280", {"type": "polygon", "shape": [OUTER, OTHER], "labels": ["a", "b"]})
-    expected = pairs(prepared(extractor(c)))
-    ext = extractor(c)
-    spy = ext.encoder = Spy(ext.encoder)
-    monkeypatch.setattr(UnitSizing, "max_unit_groups", lambda *args: 0)
-    monkeypatch.setattr(ext, "_group_blocks", lambda *args: pytest.fail("expected per-field extraction path"))
-    assert b"".join(ext.stream(time.perf_counter()))
-    coords = [block for block in spy.blocks if isinstance(block, CoordsBlock)]
-    assert len(coords) == 2
-    for block in coords:
-        actual = {tuple(cell): ext.header.tag_sets[i] for cell, i in zip(zip(block.lat, block.lon), block.tag_ids)}
-        assert actual == expected
+    unlabelled = copy.deepcopy(c)
+    unlabelled["request"]["feature"].pop("labels")
+    pm, request = make_polytope_mars(unlabelled)
+    pm.extract(request)
+    bare = pm.timings["tree_bytes"]
+    # two 200-character labels plus their tag tuples: far more than the coordinate arrays alone
+    assert labelled > bare + 400
+
+    pm, request = make_polytope_mars(c, config_update={"limits": {"max_tree_bytes": labelled - 1}})
+    with pytest.raises(ValueError, match="The request tree holds 2 grid points .* more than the limit of"):
+        pm.extract(request)
+    # the same request without labels fits the limit the labelled one overran
+    pm, request = make_polytope_mars(unlabelled, config_update={"limits": {"max_tree_bytes": labelled - 1}})
+    assert pm.extract(request)["type"] == "CoverageCollection"
+    pm, request = make_polytope_mars(c, config_update={"limits": {"max_tree_bytes": labelled}})
+    assert pm.extract(request)["type"] == "CoverageCollection"
 
 
 def test_object_bytes_preserves_shared_identity_and_cycles():
