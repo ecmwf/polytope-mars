@@ -2,14 +2,14 @@ from polytope_feature import shapes
 
 from ..feature import Feature
 from ..utils.areas import get_polygon_area
-from ..utils.labels import validate_labels
+from ..utils.labels import reject_labels
 
 
 class Polygons(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "polygon"
+        reject_labels(feature_config, "polygon")
         self.shape = feature_config.pop("shape")
-        self.labels = feature_config.pop("labels", None)
         self.area = 0
         if type(self.shape[0][0]) is not list:
             self.area = get_polygon_area(self.shape)
@@ -30,8 +30,6 @@ class Polygons(Feature):
                     f"Number of points {len_polygons} exceeds the maximum of {client_config.limits.max_polygon_points}"  # noqa: E501
                 )
 
-        validate_labels(self.labels, len(self.shape), "Polygon", "polygons")
-
         if "axes" not in feature_config:
             self.axes = ["latitude", "longitude"]
         else:
@@ -46,16 +44,12 @@ class Polygons(Feature):
         # over-select). Unlike BoundingBox, this cannot be fixed by a simple
         # west/east split because it depends on vertex winding; it is
         # intentionally out of scope here and handled by the caller for now.
-        # Each polygon is tagged (index, label) so its points can be grouped per polygon downstream.
-        # Output is the same with or without labels; labels only add metadata.
-        labels = self.labels if self.labels is not None else [None] * len(self.shape)
-        tags = list(enumerate(labels))
         polygons = []
-        for polygon, tag in zip(self.shape, tags):
+        for polygon in self.shape:
             points = []
             for point in polygon:
                 points.append([point[0], point[1]])
-            polygons.append(shapes.Polygon([self.axes[0], self.axes[1]], points, tag=tag))
+            polygons.append(shapes.Polygon([self.axes[0], self.axes[1]], points))
         return [shapes.Union([self.axes[0], self.axes[1]], *polygons)]
 
     def incompatible_keys(self):
