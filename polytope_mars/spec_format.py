@@ -17,6 +17,7 @@ class OutputPolicy:
         return self.layout == "spec"
 
 
+LAYOUTS = ("legacy", "spec")
 LEGACY = OutputPolicy("legacy")
 SPEC = OutputPolicy("spec")
 
@@ -94,6 +95,13 @@ def valid_time(path, role="date"):
     return iso_utc(reference(path, role) + step_delta(path.get("step")) - pd.Timedelta(hours=offset))
 
 
-def include_vertical(request):
-    """Only an actual requested vertical axis, never the implicit surface fallback level 0."""
-    return "levelist" in request
+def include_vertical(request, feature=None):
+    """Only an actual vertical axis, never the implicit surface fallback level 0.
+
+    The axis is requested either at the top level of the request or as one of the feature's own axes
+    (a 3-D bounding box or circle, a trajectory with levels).
+    """
+    if "levelist" in request:
+        return True
+    axes = getattr(feature, "axes", None)
+    return isinstance(axes, (list, tuple)) and "levelist" in axes

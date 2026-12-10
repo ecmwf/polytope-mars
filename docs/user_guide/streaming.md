@@ -220,11 +220,10 @@ apply to those; the exact check after `prepare` is the backstop for the tree.
 
 ## What changed in the output
 
-The output **keeps the legacy covjsonkit 0.2.26 layout**: the same keys, the same coverage order, the same
-quirks (space-separated datetimes on climate-dt/ng polygon and timeseries, integer `realization`, the
-`referencing` systems per feature). A spec-compliant layout is planned for later and will be announced then. A
-golden corpus of 35 cases checks that the stream is byte-identical to what the previous release produced
-(`tests/golden/README.md`), except where a legacy defect was fixed on purpose:
+By default the output **keeps the legacy covjsonkit 0.2.26 layout**: the same keys, the same coverage order, the
+same quirks (space-separated datetimes on climate-dt/ng polygon and timeseries, integer `realization`, the
+`referencing` systems per feature). A golden corpus of 35 cases checks that the stream is byte-identical to what
+the previous release produced (`tests/golden/README.md`), except where a legacy defect was fixed on purpose:
 
 * **`NaN` is now `null`.** Values the datacube reports as missing used to be written as bare `NaN` tokens, which
   are not valid JSON; they are now `null`. Nothing else changes.
@@ -253,13 +252,38 @@ golden corpus of 35 cases checks that the stream is byte-identical to what the p
 The full table of fixed defects, with the case that pins each, is in
 [`tests/golden/README.md`](../../tests/golden/README.md).
 
+### Spec layout
+
+A request can ask for the spec-compliant CovJSON layout with `"layout": "spec"` (or `"legacy"`) **inside its
+`feature` dictionary**; a request without the key uses the server option `encoders.covjson.layout`, whose default is
+`legacy` (see the [configuration guide](configuration.md)). The key applies to `"format": "covjson"` only (Tensogram
+ignores it), and anything but `"spec"` or `"legacy"` is refused with `ValueError: feature.layout must be 'legacy' or
+'spec'`. It is not a top-level request key.
+
+```json
+{"feature": {"type": "boundingbox", "points": [[50, 7], [51, 8]], "layout": "spec"}, "...": "..."}
+```
+
+The spec layout applies to every feature type: longitude-first composite tuples, `x`/`y`(/`z`) axes, split
+reference systems, scalar ranges and valid UTC times (see the `layout` option). Area features (`boundingbox`,
+`polygon`, `circle`, `frame`, `shapefile`) are written as a plain streamed `MultiPoint`; time series of several
+points are written as a `MultiPointSeries`. The vertical axis `z` is present when the request has a `levelist`
+or the feature has a `levelist` axis of its own (a 3-D bounding box or circle, a trajectory with levels).
+
+Known difference from covjsonkit's non-streaming encoders: a trajectory whose points carry levels is
+written as one coverage per level (each with `z` in its composite tuples), where the non-streaming
+encoder writes a single coverage holding every level. That case is therefore not in the spec reference
+corpus (`tests/golden/expected_spec/README.md`). Every other spec reference case, including 3-D
+bounding boxes, is byte-identical to the non-streaming encoders in both missing-data modes.
+
 ### Feature labels
 
-The optional `labels` of `timeseries`, `position`, `verticalprofile` and `polygon` features are validated as before (a
-list of unique strings or integers, one per point or polygon; `ValueError` otherwise, and for any other feature type)
-and the shapes handed to polytope carry them as tags. **The streaming output does not use them yet**: it does not read
-the tags, so a request with `labels` gives the same output as one without, and the uncompressed-longitude setting that
-labels needed (`Feature.uncompressed_axes`) is not applied by the streaming extraction.
+The optional `labels` of `timeseries`, `position` and `verticalprofile` features are validated as before (a list of
+unique strings or integers, one per point; `ValueError` otherwise) and the shapes handed to polytope carry them as
+tags. Labels are for point features only: every other feature type, `polygon` included, rejects them with
+`ValueError: labels are not supported for <type> features`. In the **spec layout** the labels appear in the output of
+point features (a `label` in the `mars:metadata` of each coverage of a single point; `mars:pointLabels` and
+`mars:pointCompositeIndices` in a time series of several points); the **legacy layout** does not use them: a request with `labels` gives the same legacy output as one without.
 
 ## Required versions
 

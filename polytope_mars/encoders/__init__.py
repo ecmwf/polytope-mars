@@ -13,14 +13,16 @@ def _covjson(config) -> Encoder:
     from covjsonkit.stream import CovjsonStreamEncoder
 
     config = dict(config)
-    layout = config.pop("layout", "spec")
+    layout = config.pop("layout", "legacy")
     return CovjsonStreamEncoder(config, layout=layout)
 
 
 def _tensogram(config) -> Encoder:
     # Spelled absolutely, and ignored by the type checker, because this module's name is also that of
     # the tensogram distribution: resolvers that search the environment before the package look there.
-    from polytope_mars.encoders.tensogram import TensogramEncoder  # type: ignore[import-not-found]
+    from polytope_mars.encoders.tensogram import (  # type: ignore[import-not-found]
+        TensogramEncoder,
+    )
 
     return TensogramEncoder(config)
 

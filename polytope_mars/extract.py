@@ -52,9 +52,27 @@ from typing import Any, Iterator
 import numpy as np
 
 from . import spatial_node
-from .blocks import CoordsBlock, FieldGroup, GroupEnd, ParamInfo, RequestHeader, ValuesBlock
-from .coverage_plan import GroupPlan, TreeInfo, analyse_tree, make_plan, spatial_children
-from .field_stream import GroupAssembler, branch_field_keys, lazy_unit_fields, require_per_field_consumption
+from .blocks import (
+    CoordsBlock,
+    FieldGroup,
+    GroupEnd,
+    ParamInfo,
+    RequestHeader,
+    ValuesBlock,
+)
+from .coverage_plan import (
+    GroupPlan,
+    TreeInfo,
+    analyse_tree,
+    make_plan,
+    spatial_children,
+)
+from .field_stream import (
+    GroupAssembler,
+    branch_field_keys,
+    lazy_unit_fields,
+    require_per_field_consumption,
+)
 from .limits import format_bytes, tree_byte_limit
 from .sizing import DEFAULT_FRAGMENT_BYTES, UnitSizing
 from .tree_units import GroupSpec, plan_units, unit_select
@@ -332,10 +350,9 @@ class BlockExtractor:
         api, tree = self._slice()
         datacube = api.datacube
 
-        area = self.header.extra.get("series_kind") == "area"
-        multipoint = area or self.header.domain_type == "MultiPoint"
-        hdate_trajectory = self.header.domain_type == "Trajectory" and self.role == "hdate"
-        if multipoint or hdate_trajectory:
+        if self.header.domain_type == "MultiPoint" or (
+            self.header.domain_type == "Trajectory" and self.role == "hdate"
+        ):
             source = self._multipoint_source(datacube, tree)
         else:
             tree = self._prepare(datacube, tree)
@@ -377,8 +394,6 @@ class BlockExtractor:
                 if data:
                     yield from release()
                     yield data
-        timings["spill_bytes"] = getattr(self.encoder, "spill_bytes", 0)
-        timings["spill_bytes_max"] = getattr(self.encoder, "spill_bytes_max", 0)
 
         c = self.counters
         timings["get_ms"] = round(c.get_seconds * 1000, 3)
@@ -512,12 +527,6 @@ class BlockExtractor:
         kwargs = {"policy": self.header.output_policy} if self.header.output_policy is not None else {}
         plan = make_plan(info, self.feature_type, self.header.domain_type, self.role, self.request, **kwargs)
         groups = plan.groups()
-        if self.header.extra.get("series_kind") == "area":
-            rows = {}
-            for g in groups:
-                rows[g.coverage_key] = rows.get(g.coverage_key, 0) + len(g.params) * max(1, len(g.levels))
-            self._series_descriptor_bytes = 256 * max(rows.values(), default=0)
-            self._series_max_points = max((sum(spatial_counts(info, g.branches)) for g in groups), default=0)
         logger.debug("%s: %d field groups planned", self.pm.id, len(groups))
         return info, plan, groups
 
@@ -529,19 +538,9 @@ class BlockExtractor:
         The fragment term comes from the encoder in use, so a smaller ``max_fragment_bytes`` buys unit
         size back.
         """
-        reserve = getattr(self.encoder, "memory_reservation", lambda: (0, 0))
-        fixed, per_point = reserve()
-        # A sparse last step can leave a previous, larger group's coordinates live
-        # while the next unit is fetched: reserve the request's largest group.
-        max_points = getattr(self, "_series_max_points", None)
-        if max_points is not None:
-            fixed += per_point * max_points
         return UnitSizing.from_limits(
             self.conf.limits,
             fragment_bytes=2 * getattr(self.encoder, "max_fragment_bytes", DEFAULT_FRAGMENT_BYTES // 2),
-            encoder_bytes=fixed + getattr(self, "_series_descriptor_bytes", 0),
-            encoder_bytes_per_point=per_point if max_points is None else 0,
-            whole_unit_python=per_point > 0,
         )
 
     def _field_group(self, plan, g: GroupPlan, index, params, n_points) -> FieldGroup:
@@ -553,9 +552,6 @@ class BlockExtractor:
             levels=tuple(plan.level_out(lev) for lev in g.levels),
             n_points=n_points,
             mars_metadata=g.mars_metadata,
-            coverage_key=getattr(g, "coverage_key", None),
-            series_times=getattr(g, "series_times", ()),
-            time_index=getattr(g, "time_index", 0),
             series_key=plan.coverage_key(g) if hasattr(plan, "coverage_key") else (),
         )
 

@@ -13,34 +13,32 @@ results for missing fields, which is how the oracle was generated) and must give
 
 ## Layout policies and the spec oracle
 
-Historical tests pass `encoders.covjson.layout: legacy` explicitly (also the default of the
-`testing.golden` convenience runner). The server default is **spec**. The historical 80 comparisons
-and their files are unchanged; the 17 `spec_*` additions have no historical expectation and are
-explicitly skipped in legacy mode, rather than creating invented old oracle bytes.
+The server default of `encoders.covjson.layout` is **legacy**; a request selects the other layout with
+`"layout": "spec" | "legacy"` inside its `feature` dict. Historical tests pass `encoders.covjson.layout: legacy`
+explicitly (also the default of the `testing.golden` convenience runner); spec tests pass
+`encoders.covjson.layout: spec` explicitly. The historical 80 comparisons and their files are unchanged; the
+16 `spec_*` additions have no historical expectation and are explicitly skipped in legacy mode, rather than
+creating invented old oracle bytes.
 
-`expected_spec/` is imported from the independent non-streaming v3 area-MPS oracle. To refresh it:
+`expected_spec/` is imported from an independent non-streaming oracle. To refresh it:
 
 ```sh
-python -m pytest tests/golden --collect-only --golden-spec-import /path/to/oracle-out/v3-area-mps
+python -m pytest tests/golden --collect-only --golden-spec-import /path/to/oracle-out
 ```
 
 The import verifies `provenance.json` and `SHA256SUMS`, writes only `expected_spec/`, and refuses
 historical expectation destinations. It never calls streaming or regenerates spec bytes.
 See `expected_spec/README.md` for the harness and covjsonkit commits.
 
-Every spec case runs in both missing-data modes against the untouched v3 documents. Both point
-§3/§4 and area §10 contracts are integrated: point-major MPS mappings/labels/request identities and
-level-major area MPS with holes/overlaps. `spec_pending.yaml` is empty once all byte comparisons
-pass; any future pending entry must have an explicit strict reason.
-
-Additional area tests compare RAM/disk, small fragments, multi-group units and per-field fallback
-with the same bytes. `extract()` and `extract_stream()` are byte-compared across the whole corpus.
-v2's point documents are byte-identical to v3; v2 and historical sources remain separately versioned.
-Historical expectation directories are unchanged.
+Every spec case runs in both missing-data modes against the imported documents. Point features carry
+point-major MultiPointSeries mappings, labels and request identities; area features (bounding box, polygon,
+circle, frame, shapefile) are plain `MultiPoint` documents in the spec layout, as in the layout contract before
+area series. `spec_pending.yaml` is empty once all byte comparisons pass; any future pending entry must have an
+explicit strict reason. `extract()` and `extract_stream()` are byte-compared across the whole corpus.
 
 Case-level `checks:` fields in the imported YAMLs are oracle-tool assertions. The streaming loader
 retains but ignores them, as it does staging notes: only `case['request']` goes to the API.
-No layout option or oracle assertion is added to a request.
+Layout is chosen by server config (or the request's `feature.layout`), never recorded in a case's request.
 
 
 ## Oracle

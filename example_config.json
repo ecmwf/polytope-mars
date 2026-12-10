@@ -99,9 +99,8 @@
     "encoders": {
         "covjson": {
             "param_db": "ecmwf",
-            "layout": "spec",
+            "layout": "legacy",
             "max_fragment_bytes": 8388608,
-            "spill_memory_limit": 0,
             "max_point_buffer_bytes": null
         },
         "tensogram": {

@@ -20,9 +20,8 @@ def workloads():
     from polytope_mars.testing.golden import load_case
 
     root = Path("tests/golden/cases")
-    # Neither layout can parse polygon holes before the parallel polygon stage;
-    # today's legacy routing cannot extract the new non-CE hindcast case.
-    omitted = {"spec_polygon_hole_label", "spec_enfh_hindcast"}
+    # Today's legacy routing cannot extract the new non-CE hindcast case.
+    omitted = {"spec_enfh_hindcast"}
     cases = {p.stem: load_case(p) for p in sorted(root.glob("*.yaml")) if p.stem not in omitted}
     for name, base, bounds in [
         ("large_efas", "efas_bbox_fc_steps", [[45, 5], [50, 10]]),

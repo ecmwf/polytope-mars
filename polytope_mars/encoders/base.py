@@ -5,10 +5,9 @@ Encoders are implemented structurally (no subclassing needed), e.g. ``covjsonkit
 One encoder instance encodes exactly one request: ``begin`` once, ``encode_iter`` per block, ``end`` once.
 Any of them may yield or return ``b""``.
 
-Optional capabilities are discovered structurally: ``end_iter()`` fragments finalization,
-``close()`` releases storage on every exit (including generator abandonment), and
-``memory_reservation()`` returns fixed/per-point live bytes in addition to fragments.
-Area-series encoders must provide these; existing field-major encoders need not.
+Optional capabilities are discovered structurally: ``end_iter()`` fragments finalization and
+``close()`` releases storage on every exit (including generator abandonment).
+Existing field-major encoders need not provide them.
 """
 
 from __future__ import annotations

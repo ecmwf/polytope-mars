@@ -9,8 +9,23 @@ from pydantic import ValidationError
 
 from polytope_mars.config import CovjsonEncoderConfig
 from polytope_mars.coverage_plan import time_axis_role
-from polytope_mars.spec_format import LEGACY, SPEC, anoffset_value, iso_utc, resolve_policy, step_delta, valid_time
-from polytope_mars.testing.golden import build_fake, import_spec_oracle, load_case, make_polytope_mars, run_case_stream
+from polytope_mars.spec_format import (
+    LEGACY,
+    SPEC,
+    anoffset_value,
+    include_vertical,
+    iso_utc,
+    resolve_policy,
+    step_delta,
+    valid_time,
+)
+from polytope_mars.testing.golden import (
+    build_fake,
+    import_spec_oracle,
+    load_case,
+    make_polytope_mars,
+    run_case_stream,
+)
 
 GOLDEN = Path(__file__).parent / "golden"
 
@@ -22,7 +37,7 @@ def test_layout_validation(bad):
 
 
 def test_default_and_format_isolation():
-    assert CovjsonEncoderConfig().layout == "spec"
+    assert CovjsonEncoderConfig().layout == "legacy"
     assert resolve_policy("spec", "covjson") is SPEC
     assert resolve_policy("legacy", "covjson") is LEGACY
     assert resolve_policy("spec", "tensogram") is LEGACY
@@ -85,7 +100,7 @@ def test_offsets_on_single_point_before_mps_stage(cls):
     )
 
 
-def test_resolved_header_and_no_request_knob():
+def test_resolved_header_and_no_top_level_request_knob():
     case = load_case(GOLDEN / "cases/o1280_position_steps.yaml")
     pm, request = make_polytope_mars(case, config_update={"encoders": {"covjson": {"layout": "spec"}}})
     header = pm._prepare_extraction(request).header
@@ -93,7 +108,7 @@ def test_resolved_header_and_no_request_knob():
     assert header.referencing_coordinates == ("x", "y")
     assert not header.include_z
     request["layout"] = "legacy"
-    with pytest.raises(ValueError, match="server option"):
+    with pytest.raises(ValueError, match="not a top-level request key"):
         pm.extract_stream(request)
 
 
@@ -146,7 +161,7 @@ def test_spec_bytes_independent_of_units_and_fragments(name, max_fields, fragmen
     assert run_case_stream(case, config_update=config) == (GOLDEN / f"expected_spec/{name}.covjson").read_bytes()
 
 
-def test_all_missing_spec_collection_and_server_default():
+def test_all_missing_spec_collection():
     from polytope_mars.api import PolytopeMars
     from polytope_mars.testing.configs import fake_gribjump_config_dict
 
@@ -154,10 +169,116 @@ def test_all_missing_spec_collection_and_server_default():
     fake = build_fake(case)
     # Every requested field is absent, not just bitmap-missing cells.
     fake.missing = [{}]
-    pm = PolytopeMars(fake_gribjump_config_dict(case["grid"], case["request"]), datacube_factory=lambda: fake)
+    config = fake_gribjump_config_dict(case["grid"], case["request"])
+    config["encoders"] = {"covjson": {"layout": "spec"}}
+    pm = PolytopeMars(config, datacube_factory=lambda: fake)
     assert pm.conf.encoders.covjson.layout == "spec"
     assert pm._prepare_extraction(case["request"]).header.layout == "spec"
     doc = pm.extract(case["request"])
     assert doc["coverages"] == []
     assert doc["parameters"] == {}
     assert [r["coordinates"] for r in doc["referencing"]] == [["x", "y"], ["t"]]
+
+
+# -- the vertical axis: requested at the top level or as one of the feature's own axes ---------------------
+
+
+class _Feature:
+    def __init__(self, axes=None):
+        if axes is not None:
+            self.axes = axes
+
+
+@pytest.mark.parametrize(
+    "request_,feature,expected",
+    [
+        ({"levelist": "500"}, None, True),
+        ({"levelist": "500"}, _Feature(["latitude", "longitude"]), True),
+        ({}, None, False),
+        ({}, _Feature(), False),  # features without axes (polygon, position)
+        ({}, _Feature(["latitude", "longitude"]), False),
+        ({}, _Feature(["latitude", "longitude", "levelist"]), True),
+        ({}, _Feature(["latitude", "longitude", "levelist", "step"]), True),
+        # a vertical profile names its axis as a string; its levelist is in the request
+        ({}, _Feature("levelist"), False),
+        ({}, _Feature(["latitude", "longitude", "step"]), False),
+    ],
+)
+def test_include_vertical(request_, feature, expected):
+    assert include_vertical(request_, feature) is expected
+
+
+def _o1280_pressure_levels_case():
+    case = load_case(GOLDEN / "cases/spec_mps_levels_members.yaml")
+    request = case["request"]
+    request.pop("levelist")
+    request["step"] = "0"
+    request["number"] = "1"
+    return case, request
+
+
+def _output(case, layout):
+    pm, request = make_polytope_mars(case, config_update={"encoders": {"covjson": {"layout": layout}}})
+    return pm.extract(request)
+
+
+def test_spec_3d_bbox_with_levelist_only_in_the_feature_axes_keeps_z():
+    case, request = _o1280_pressure_levels_case()
+    request["feature"] = {
+        "type": "boundingbox",
+        "points": [[51.0, 0.0, 500], [51.5, 0.5, 850]],
+        "axes": ["latitude", "longitude", "levelist"],
+    }
+    assert "levelist" not in request
+    document = _output(case, "spec")
+    assert document["domainType"] == "MultiPoint"
+    assert [r["coordinates"] for r in document["referencing"]] == [["x", "y"], ["t"], ["z"]]
+    composite = document["coverages"][0]["domain"]["axes"]["composite"]
+    assert composite["coordinates"] == ["x", "y", "z"]
+    assert all(len(value) == 3 for value in composite["values"])
+    assert {value[2] for value in composite["values"]} == {500, 850}
+    # three values per tuple, so the values array is exactly as long as the tuple list: no duplicated cells
+    assert len({tuple(value) for value in composite["values"]}) == len(composite["values"])
+    (values,) = (r["values"] for r in document["coverages"][0]["ranges"].values())
+    assert len(values) == len(composite["values"])
+
+
+def test_spec_3d_bbox_header_carries_the_vertical_axis():
+    case, request = _o1280_pressure_levels_case()
+    request["feature"] = {
+        "type": "boundingbox",
+        "points": [[51.0, 0.0, 500], [51.5, 0.5, 850]],
+        "axes": ["latitude", "longitude", "levelist"],
+    }
+    pm, request = make_polytope_mars(case, config_update={"encoders": {"covjson": {"layout": "spec"}}})
+    header = pm._prepare_extraction(request).header
+    assert header.include_z is True
+    assert header.referencing_coordinates == ("x", "y", "z")
+
+
+def test_spec_2d_bbox_has_no_z():
+    case, request = _o1280_pressure_levels_case()
+    request["levtype"] = "sfc"
+    request["feature"] = {"type": "boundingbox", "points": [[51.0, 0.0], [51.5, 0.5]]}
+    pm, request = make_polytope_mars(case, config_update={"encoders": {"covjson": {"layout": "spec"}}})
+    header = pm._prepare_extraction(request).header
+    assert header.include_z is False
+    assert header.referencing_coordinates == ("x", "y")
+
+
+def test_spec_trajectory_with_levels_keeps_z():
+    case, request = _o1280_pressure_levels_case()
+    request.pop("step")
+    request["feature"] = {
+        "type": "trajectory",
+        "points": [[51.0, 0.0, 500, 0], [51.2, 0.2, 850, 0]],
+        "inflation": [0.5, 0.5, 10, 0],
+        "inflate": "box",
+    }
+    document = _output(case, "spec")
+    assert document["domainType"] == "Trajectory"
+    assert [r["coordinates"] for r in document["referencing"]] == [["x", "y"], ["t"], ["z"]]
+    for coverage in document["coverages"]:
+        composite = coverage["domain"]["axes"]["composite"]
+        assert composite["coordinates"] == ["t", "x", "y", "z"]
+        assert all(len(value) == 4 for value in composite["values"])
