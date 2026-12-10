@@ -1,3 +1,5 @@
+import math
+
 from polytope_feature import shapes
 
 from ..feature import Feature
@@ -5,11 +7,39 @@ from ..utils.areas import get_polygon_area
 from ..utils.labels import reject_labels
 
 
+def _validate_shape(shape):
+    """Validate filled rings without changing their vertices, closure or winding."""
+    if not isinstance(shape, (list, tuple)) or not shape:
+        raise ValueError("polygon needs at least 3 distinct vertices")
+    if not isinstance(shape[0], (list, tuple)) or not shape[0]:
+        raise ValueError("polygon needs at least 3 distinct vertices")
+    rings = shape if isinstance(shape[0][0], (list, tuple)) else [shape]
+    for ring in rings:
+        if not isinstance(ring, (list, tuple)) or not ring:
+            raise ValueError("polygon needs at least 3 distinct vertices")
+        for vertex in ring:
+            if not isinstance(vertex, (list, tuple)):
+                raise ValueError("polygon vertices must be coordinate pairs")
+            if any(isinstance(coordinate, (list, tuple)) for coordinate in vertex):
+                raise ValueError("polygon holes are not supported")
+            if len(vertex) != 2:
+                raise ValueError("polygon vertices must be coordinate pairs")
+            try:
+                finite = all(math.isfinite(coordinate) for coordinate in vertex)
+            except TypeError:
+                raise ValueError("polygon coordinates must be numbers") from None
+            if not finite:
+                raise ValueError("non-finite coordinate in polygon")
+        if len({tuple(vertex) for vertex in ring}) < 3:
+            raise ValueError("polygon needs at least 3 distinct vertices")
+
+
 class Polygons(Feature):
     def __init__(self, feature_config, client_config):
         assert feature_config.pop("type") == "polygon"
         reject_labels(feature_config, "polygon")
         self.shape = feature_config.pop("shape")
+        _validate_shape(self.shape)
         self.area = 0
         if type(self.shape[0][0]) is not list:
             self.area = get_polygon_area(self.shape)

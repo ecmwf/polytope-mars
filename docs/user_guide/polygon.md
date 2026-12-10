@@ -84,9 +84,11 @@ For a polygon within the `feature` dictionary two fields are required
 
 For a polygon `type` must be `polygon`.
 
-The values in `points` must correspond to a latitude and a longitude. The first point and last point must also be the same to complete the polygon.
+The vertices in `shape` are coordinate pairs in `axes` order (latitude, longitude by default).
+Each polygon needs at least three distinct vertices with finite coordinates. Repeating the first
+vertex at the end is optional: the polygon is closed automatically. Polygon holes are not supported.
 
-The polygon feature also has a max number of points that can be requested in the perimeter of the polygon, and the max area of the polygon is also constrained based on the vonfig provided.
+The polygon feature also has a maximum number of perimeter points and a maximum area, based on the config provided.
 
 `shape` can also take multiple polygons in a single request in the following form:
 
