@@ -19,6 +19,9 @@ request ──► api.py ───────────────► Reques
                                                                           encoder.end() ─► last bytes
 ```
 
+For point features, `encoder.begin()` runs after `prepare`, when the complete tag table is known.
+The opening bytes are still held until the first data (or the end of an empty stream).
+
 **Scope of the memory bounds.** Only the area features (`MultiPoint` domains, and `Trajectory` over `hdate`) are planned
 against `limits.memory_budget_bytes` in extraction units. The other features (time series, position, vertical
 profile, other trajectories) take the whole-tree path (`BlockExtractor._whole_tree_blocks`): one `datacube.get` of the
@@ -50,12 +53,12 @@ times, normalized anoffset metadata, and distinct hdate+time run references. Spe
 request-local independent date/hdate/time axis options; legacy slicing options do not change.
 
 In the spec layout area features keep the `MultiPoint` domain of the legacy plan: one streamed coverage per
-physical field group (no `MultiPointSeries`, no `extra.series_kind`), formatted with the spec scalar helpers.
+physical field group (no `MultiPointSeries`), formatted with the spec scalar helpers.
 `RequestHeader.include_z` is true when the request has a `levelist` or the feature has a `levelist` axis of its
 own (`spec_format.include_vertical(request, feature)`: 3-D bounding box or circle, trajectory with levels).
 
 Spec timeseries selects point `MultiPointSeries` from the requested identity count, not unique snapped
-cells, and sets `extra.series_kind = "point"`. Its plan keeps levels together on the whole-tree point
+cells. Its plan keeps levels together on the whole-tree point
 extraction route. Covjsonkit assembles each logical member/run with a canonical lat/lon-sorted cell
 dictionary, point-major levels, per-request mappings and typed labels. PointSeries/position/vertical-
 profile tags expand in request order, including duplicates and null cells. Longitude remains compressed;
@@ -66,9 +69,12 @@ Spec point buffering is uncapped by default, like legacy collection buffering. O
 retaining the high-water estimate and cleanup on failure/abandonment. This does not make the producer's
 earlier whole-tree get budget-bounded. Incrementally flushing each completed point coverage instead
 of holding all coverages until `end()` is the follow-up needed to bound point encoder memory.
-Cleanup releases the point buffers on completion, failure and abandonment. Tensogram adds minimal point
-schema-2 identity metadata while retaining field-major grouping; area and trajectory messages
-retain schema 1.
+Cleanup releases the point buffers on completion, failure and abandonment. Tensogram point schema 3
+puts both `point_inventory` and the complete `point_tag_sets` in the header, retaining field-major
+grouping and the existing tag ids. Preparing before `begin()` avoids remapping shared-cell tag sets
+to inventory entries, without adding latency to the first bytes already held until data arrives.
+Readers can resolve each coordinate fragment immediately; schema 2 required the trailer table.
+Area and trajectory messages retain schema 1.
 
 Spec golden bytes are imported from an independent non-streaming oracle, never generated from the stream.
 See `tests/golden/README.md`.
@@ -91,7 +97,7 @@ All classes are frozen dataclasses.
 | `referencing_coordinates` | coordinate names of the collection's reference system and of every coverage's composite axis |
 | `extra` | encoder-specific knobs (e.g. `{"pointseries_order": "series_major"}` for EFAS timeseries) |
 | `request_inventory` | optional tuple of `(request index, label or None)` for point features, including unlabelled requests |
-| `tag_sets` | request-local append-only list of immutable tag sets; coordinate blocks index entries already present, but the table need not be complete at `begin()` |
+| `tag_sets` | request-local append-only list of immutable tag sets; coordinate blocks index entries already present. Complete at `begin()` for point features, after whole-tree preparation |
 
 **`FieldGroup`** — one output coverage (for MultiPoint domains): `index` (0-based emission order), `path` (group-fixed
 MARS keys), `t` (ISO-8601 `Z` datetimes for the coverage `t` axis, computed by polytope-mars), `params` (param ids of
@@ -104,7 +110,7 @@ without consulting serialized metadata.
 Optional int32 `tag_ids` has exactly one entry per coordinate pair and indexes `header.tag_sets`. It is read in
 prepared coordinate order, concatenated/remapped across spatial nodes. Uniform ids are broadcast views rather
 than a Python tag object per point. Spec point writers use them for request identity/mapping. Tensogram
-schema 2 serializes point tags; area Tensogram and legacy CovJSON retain their union output.
+schema 3 serializes point tags with the table in the header; area Tensogram and legacy CovJSON retain their union output.
 
 **`ValuesBlock(group, param, level, values)`** — one field: float64 array of `n_points`, NaN where missing; `level`
 is one of `group.levels`, or `None` when `levels == ()`.
@@ -214,7 +220,8 @@ Modules in `polytope_mars/` and their role:
 
 Per request, `BlockExtractor.stream`:
 
-1. builds nothing but `encoder.begin(header)` before any datacube work, and holds those bytes;
+1. calls `encoder.begin(header)` before datacube work for areas/trajectories, holding those bytes;
+   point features defer `begin()` until after `_prepare`, when their tag table is complete;
 2. `_slice`: creates the datacube (`datacube_init_ms`), slices the request **once** (`slice_ms`);
 3. area features (`MultiPoint`, and `Trajectory` over `hdate`): `_multipoint_source` -> `require_per_field_consumption`,
    `_prepare`, `_plan`, `_group_specs` (points and range counts per group, `max_groups` from `UnitSizing`), refuses a

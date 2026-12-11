@@ -1,8 +1,9 @@
-# polytope-python 2.1.23 and covjsonkit 0.2.29 are the first releases with polytope PR #565
-# (prepare, get_iter, prune(select=), BulkMergedTensorIndexNode) and covjsonkit PR #140
-# (covjsonkit.stream.CovjsonStreamEncoder), which the streaming extraction needs.
-polytope-python>=2.1.23
-covjsonkit>=0.2.29
+# Streaming needs polytope PR #565 (prepare, get_iter, prune(select=), bulk nodes)
+# and covjsonkit PR #140 (covjsonkit.stream.CovjsonStreamEncoder). Accept develop
+# builds: polytope uses 2.1.23.devN; covjsonkit still reports static 0.2.28.
+# Deploy covjsonkit from develop: PyPI covjsonkit 0.2.28 lacks covjsonkit.stream.
+polytope-python>=2.1.23.dev0
+covjsonkit>=0.2.28
 xarray
 shapely
 geopandas

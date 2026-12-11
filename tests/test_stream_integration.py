@@ -21,7 +21,7 @@ def test_point_series_takes_the_whole_tree_route_and_is_buffered(monkeypatch):
     def traced(self, *args):
         calls.append("point")
         assert self.header.domain_type == "MultiPointSeries"
-        assert self.header.extra["series_kind"] == "point"
+        assert "series_kind" not in self.header.extra
         return original(self, *args)
 
     monkeypatch.setattr(BlockExtractor, "_whole_tree_blocks", traced)
