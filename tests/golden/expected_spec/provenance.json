@@ -1,16 +1,18 @@
 {
-  "python": "3.12.14 (main, Aug 12 2026, 13:57:54) [Clang 21.0.0 (clang-2100.1.1.101)]",
-  "polytope-python": "2.1.23.dev124",
+  "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "system": "Linux",
+  "cases_source": "polytope-mars develop fa7a3f3 (51 case YAMLs, copied byte-for-byte)",
+  "polytope-python": "2.1.23.dev109",
   "covjsonkit": {
-    "path": "/private/var/folders/qy/bx1nc4t15s5ft57ts9vz3rjr0000gn/T/opencode/cjk-dev-0e1",
-    "commit": "0e1eb21eda5586ade53d8393c9c3e3af755ee182",
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/mps-point-index/covjsonkit",
+    "commit": "421b7f156be72778c1c348f58cbc604cfacbb6eb",
     "dirty": false
   },
   "polytope-mars": {
-    "path": "/private/var/folders/qy/bx1nc4t15s5ft57ts9vz3rjr0000gn/T/opencode/pm-oracle",
-    "commit": "9b3482e9c14931355a9c4037cfa183602ece87b4",
-    "dirty": true,
-    "note": "harness 9b3482e with tests/golden/cases replaced by this branch's case files"
+    "path": "/home/james/work/code/polytope/streaming-alignment/wt/mps-point-index/oracle",
+    "commit": "00ed1802ace95a624170e09b9aacdb1bb9049290",
+    "dirty": false
   },
   "serialization": "json.dumps(coverage).encode(\"utf-8\")",
   "missing_mode": "empty"

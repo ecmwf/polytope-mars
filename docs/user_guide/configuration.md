@@ -41,7 +41,12 @@ default), `encoders.tensogram` configures `"format": "tensogram"` (`polytope_mar
 
 Spec point timeseries automatically use MultiPointSeries for more than one **requested identity**, even
 when queries snap to one cell. Levels are point-major within one coverage per member/run. Coverage-level
-`mars:pointCompositeIndices` preserves request order and duplicates; `mars:pointLabels` appears only with labels.
+`mars:pointCompositeIndices` preserves request order and duplicates with one zero-based integer per
+requested point: its horizontal location index among the unique locations in the composite, with or without
+levels. Without levels this is the composite entry position. With levels, every location has the same
+consecutive z values: `composite_index = point_index * n_levels + level_position` (zero-based, using the
+first location's composite z-value order). Null values do not remove entries. `mars:pointLabels` appears
+only with labels; labels are supported for point features only.
 Single-point series, position and vertical profiles expand point tags in request order and retain null cells.
 
 The point buffer model is reported as `timings.point_buffer_estimated_bytes_max` even with no limit; arrays

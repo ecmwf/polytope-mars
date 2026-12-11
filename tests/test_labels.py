@@ -96,14 +96,11 @@ def _mps_requests(covjson):
         mapping = coverage["mars:pointCompositeIndices"]
         labels = coverage.get("mars:pointLabels", [None] * len(mapping))
         assert len(labels) == len(mapping)
+        n_levels = len({cell[2] for cell in cells}) if "z" in coordinates else 1
         for entry, label in zip(mapping, labels):
-            if "z" in coordinates:
-                assert isinstance(entry, list) and entry
-                indices = entry
-            else:
-                assert isinstance(entry, int) and not isinstance(entry, bool)
-                indices = [entry]
-            assert all(isinstance(i, int) and not isinstance(i, bool) and 0 <= i < width for i in indices)
+            assert isinstance(entry, int) and not isinstance(entry, bool)
+            assert 0 <= entry < width // n_levels
+            indices = list(range(entry * n_levels, (entry + 1) * n_levels))
             cell = cells[indices[0]]
             assert all(cells[i][:2] == cell[:2] for i in indices)
             values = [range_["values"][t * width + i] for t in range(n_times) for i in indices]
@@ -1177,7 +1174,7 @@ class TestInMemoryPipeline:
         tree = _in_memory_tree(feature, ["step", "latitude", "levelist"], nearest=False, levels=(500, 850))
         covjson = _encode_in_memory_tree(tree)
         (coverage,) = covjson["coverages"]
-        assert coverage["mars:pointCompositeIndices"] == [[2, 3], [0, 1], [0, 1]]
+        assert coverage["mars:pointCompositeIndices"] == [1, 0, 0]
         assert coverage["mars:pointLabels"] == labels
         assert len(_mps_requests(covjson)) == 3
         ds = Covjsonkit().decode(covjson).to_xarray()
