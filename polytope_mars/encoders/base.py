@@ -25,7 +25,7 @@ class Encoder(Protocol):
     file_extension: str
 
     def begin(self, header: RequestHeader) -> bytes:
-        ...
+        """Open the document."""
 
     def encode_iter(self, block: Block) -> Iterator[bytes]:
         """The block's bytes in fragments whose size does not grow with the block.
@@ -37,4 +37,4 @@ class Encoder(Protocol):
         ...
 
     def end(self) -> bytes:
-        ...
+        """Close the document (buffered convenience for fragmented finalization)."""
